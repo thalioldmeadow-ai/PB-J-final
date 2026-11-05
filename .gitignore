@@ -1,19 +1,244 @@
+# =============================================================================
+# Plan Believe Journal — Git ignore rules
+# React 19 · TypeScript · Vite 6 · Express 4 · Supabase · Tailwind CSS 4 · npm
+#
+# Principle: ignore secrets, local state and generated output; keep source,
+# tests, documentation, migrations, configuration templates and lockfiles.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# 1. Dependencies and package-manager caches
+# -----------------------------------------------------------------------------
+
 node_modules/
-build/
-dist/
-coverage/
-.DS_Store
-*.log
-.env*
+.npm/
+.npm-cache/
+.cache/
+.yarn/
+.pnpm-store/
+.parcel-cache/
+.turbo/
+.pnp.*
+
+# Temporary dependency and package-manager output
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+*.tgz
+
+# Keep these tracked:
+# package-lock.json
+# npm-shrinkwrap.json
+
+# -----------------------------------------------------------------------------
+# 2. Environment files, credentials and private certificates
+# -----------------------------------------------------------------------------
+
+# Local environment files. Commit .env.example, never real values.
+.env
+.env.*
 !.env.example
+!.env.sample
+!.env.template
+!.env.*.example
 
-# Removed Firebase leftovers (unused by the app)
-.unused-backup/
+# Local environment/tooling state
+.envrc
+.direnv/
 
-# Local AI usage ledger (counts and cost only, never message content)
-data/
+# Private credential directories
+secrets/
+.secrets/
+credentials/
+.credentials/
+private-certs/
 
-# Supabase CLI local state and one-off JSON backups
-supabase/.temp/
-.tmp/
-backups/
+# Private keys and certificate stores
+*.pem
+*.key
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+*.ppk
+id_rsa*
+id_ed25519*
+id_ecdsa*
+
+# Service-role and other privileged credential exports
+*service-role*.json
+*service_role*.json
+*service-role*.txt
+*service_role*.txt
+
+# -----------------------------------------------------------------------------
+# 3. Build output and generated bundles
+# -----------------------------------------------------------------------------
+
+/dist/
+/build/
+/out/
+/.vite/
+*.tsbuildinfo
+vite.config.*.timestamp-*
+
+# Keep source files, public assets and source maps outside build output tracked.
+
+# -----------------------------------------------------------------------------
+# 4. Local application data
+# -----------------------------------------------------------------------------
+
+# Runtime JSON ledgers and local databases.
+# The data/ directory itself is not ignored, so source files, README files and
+# reviewed schemas/examples can still be tracked explicitly.
+/data/*.json
+/data/**/*.json
+!/data/*.schema.json
+!/data/**/*.schema.json
+!/data/*.example.json
+!/data/**/*.example.json
+!/data/README.md
+
+# Local SQLite/Postgres sidecars and temporary database files
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Encrypted vault and export data
+*.vault
+*.vault.json
+/vault/
+/vaults/
+vault-export*.json
+encrypted-vault*
+
+# Temporary uploads and download fragments
+/uploads/
+/public/uploads/
+*.part
+*.upload
+*.crdownload
+
+# Local backups and one-off restoration files
+/backups/
+*.bak
+*.backup
+
+# Historical Firebase leftovers; not used by the app
+/.unused-backup/
+
+# -----------------------------------------------------------------------------
+# 5. Logs, temporary files, operating-system files and editors
+# -----------------------------------------------------------------------------
+
+/logs/
+*.log
+*.pid
+*.pid.lock
+.node_repl_history
+
+# Temporary working files
+/.tmp/
+/tmp/
+/temp/
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+*.orig
+*.rej
+
+# macOS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100/
+.Trashes/
+.fseventsd/
+
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Editor and IDE state that should not be shared
+.vscode/
+.idea/
+*.iml
+.fleet/
+.history/
+*.code-workspace
+*.sublime-project
+*.sublime-workspace
+
+# Tool caches
+.eslintcache
+.stylelintcache
+.prettiercache
+
+# -----------------------------------------------------------------------------
+# 6. Tests, temporary fixtures and generated reports
+# -----------------------------------------------------------------------------
+
+/coverage/
+/.nyc_output/
+/test-results/
+/test-output/
+/playwright-report/
+/playwright/.cache/
+/cypress/screenshots/
+/cypress/videos/
+
+# Local-only fixtures that may contain real user data
+/tests/.tmp/
+/tests/fixtures/local/
+/tests/**/__local__/
+/tests/**/*.local.json
+/tests/**/*.real-data.*
+
+# Generated test reports and coverage files
+*.lcov
+junit*.xml
+test-report*.xml
+
+# Keep all actual source tests and checked-in fixtures tracked.
+
+# -----------------------------------------------------------------------------
+# 7. Supabase, deployment caches and generated tool output
+# -----------------------------------------------------------------------------
+
+# Supabase CLI local state. Keep supabase/config.toml and migrations tracked.
+/supabase/.temp/
+/supabase/.branches/
+/supabase/**/.cache/
+/.supabase/
+
+# Local deployment caches
+/.vercel/
+/.netlify/
+/.firebase/
+/.wrangler/
+/.cloudflare/
+/.deploy/
+
+# Generated local project maps and tool metadata
+/floorplan/
+/.freebuff/
+
+# =============================================================================
+# Explicitly kept in version control
+# =============================================================================
+# .env.example and other .env templates (placeholders only)
+# package.json, package-lock.json
+# src/, server/, scripts/, tests/, docs/
+# supabase/config.toml, supabase/migrations/, supabase/seed.sql
+# .github/workflows/, .agents/, AGENTS.md, README.md, metadata.json
