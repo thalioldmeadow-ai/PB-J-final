@@ -124,7 +124,8 @@ endpoint and is not triggered by registration.
 
 ## Manual Supabase configuration
 
-1. Apply the six migrations with `npx supabase db push`.
+1. Apply the nine migrations in filename order. The current list and the
+   `npx supabase db push --remote` command are in `supabase/README.md`.
 2. Set `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `APP_ORIGIN`
    and `SUPABASE_AUTH_ENABLED=true` on the server. Never expose the service-role key to
    the browser. Leave the flag false while only testing the connection.
@@ -150,6 +151,6 @@ by the app's account or AI routes.
 The Supabase HTTP adapter is tested against a mocked Supabase boundary in
 `npm run auth:supabase:test`; the database trigger, wallet, subscription and RLS behaviour
 is tested against embedded PostgreSQL in `npm run supabase:test` and
-`npm run security:test`. No hosted Supabase project has been contacted yet, so real email
-delivery, real Supabase redirect validation and hosted role differences remain to be
-verified during staging.
+`npm run security:test`. The hosted schema has been contacted read-only and the connection
+probe passes, but real email delivery, real Supabase redirect validation and hosted
+two-account role differences remain to be verified during staging.

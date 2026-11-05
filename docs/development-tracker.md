@@ -2,7 +2,7 @@
 
 **Audit date:** 5 November 2026  
 **Scope:** Stages 1–6 of the roadmap  
-**Current gate:** Stage 2 — Supabase foundation is connected but not acceptance-complete.
+**Current gate:** Gate A complete and verified 5 November 2026. Stage 2 — Supabase foundation is connected but not acceptance-complete: Gate B (identity and ownership) has not started.
 
 This tracker is the persistent source of truth for implementation status. It is deliberately stricter than a code inventory: **“Complete” means implemented, connected, activated and observed working.** Code that exists but is disabled, unconfigured, unreachable or only covered by a mock is marked **partial** or **incomplete**, not complete.
 
@@ -37,7 +37,8 @@ Priorities are **Critical**, **High**, **Medium** and **Low**. Dependencies refe
 | RevenueCat runtime | Sandbox; `purchasesEnabled: true`, `verificationConfigured: false`, `webhookConfigured: false`; products `monthly`, `yearly`, `lifetime`. |
 | AI runtime | `enabled: false`; no active provider. OpenAI is configured but `OPENAI_ENABLED=false`. No Gemini integration. |
 | Admin runtime | `/admin/ai` UI and API exist; no `admin_users` row exists, so the normal Supabase admin path is not live-tested. |
-| Version control | No Git repository exists. A filesystem backup exists under `backups/phase1-20261103T234741Z/`. |
+| Version control | Git initialised; local `main` at `ed50ec4` (initial commit `316c640` plus `.gitignore` commit `ed50ec4`); `origin/main` remains at `316c640` until the approved commit is pushed. |
+| Gate A backup | Application/local source, Git history and encrypted private data are verified at `/Users/188961/Downloads/PBJ-Gate-A-Backups/20261105T052703Z`; restore rehearsal passed lint and production build. The hosted Supabase backup (`pg_dump` schema/data/roles and a 23-table JSON export) is encrypted and verified; the restore was replayed into a disposable local cluster (20/20 tables, 25/25 foreign keys, 12/12 rows, 0 orphan rows). See `docs/backup-restore.md` and `docs/database-backup-restore.md`. |
 
 ### Verification baseline
 
@@ -45,6 +46,8 @@ Priorities are **Critical**, **High**, **Medium** and **Low**. Dependencies refe
 |---|---|
 | `npm run lint` — TypeScript | **Pass** |
 | `npm run build` — Vite and server bundle | **Pass**, with a 2.2 MB client chunk, CSS optimizer warnings and `import.meta` CommonJS warnings. |
+| Gate A backup/restore | **Pass** — clean restore at `/Users/188961/Downloads/PBJ-Gate-A-Restore/20261105T052703Z`; 8/8 private hashes match; `npm ci`, `npm run lint` and `npm run build` passed. |
+| Hosted Supabase export | **Backup complete** — `pg_dump` 18.6 schema/data/roles plus a 23-table row-level JSON export, both encrypted and verified by decrypt/readback; the restore was replayed into a disposable local PostgreSQL 18.6 cluster (20/20 tables, 25/25 FKs, 12/12 rows, 0 orphan rows). |
 | `npm run supabase:connection` | **Pass** — `SUPABASE_CONNECTION_OK` |
 | Test baseline | **16 pass, 1 skipped, 3 fail** across 20 test commands covering 21 files. |
 | `credits:migration:test` | **Fail 7/8** — expects 1 live wallet, finds 2. |
@@ -79,10 +82,10 @@ There is **no aggregate `npm test` script** and no CI test workflow. The baselin
 | 1.6 | 1 | Establish build and typecheck baseline | Complete | High | — | Typecheck passes; production build passes with warnings. | Track bundle and test-gate debt separately. |
 | 1.7 | 1 | Establish test baseline | Complete | High | — | 20 commands covering 21 files executed; 16 pass, 3 fail, 1 skip. | Fix the three failures and run the skipped concurrency suite. |
 | 1.8 | 1 | Publish persistent development tracker | Complete | Critical | 1.1–1.7 | This document. | Update status and evidence as remediation lands. |
-| 1.9 | 1 | Reconcile documentation with the actual system | incomplete | Medium | 1.8 | `docs/authentication.md` still describes six migrations although nine exist; `README.md` presents a GitHub Pages deployment that cannot serve the Express/Supabase API. | Correct docs during Stage 2 documentation pass. |
-| 1.10 | 1 | Establish a version-control checkpoint | blocked | Critical | 1.8 | `git` reports “not a git repository”; no history or diff safety net exists. | Initialise Git, add an appropriate `.gitignore`, and commit the audited baseline before remediation. |
+| 1.9 | 1 | Reconcile documentation with the actual system | Complete | Medium | 1.8 | `docs/authentication.md` now points to all nine migrations; `README.md` and `docs/deployment.md` describe the required Node/Express host; the incompatible GitHub Pages workflow is removed. Verified with `grep`, `test ! -e .github/workflows/deploy.yml`, typecheck and build. | Keep deployment docs aligned with the chosen Node host. |
+| 1.10 | 1 | Establish a version-control checkpoint | Complete | Critical | 1.8 | Git initialised; initial commit `316c640` contains 194 files; `.gitignore` commit `ed50ec4`; local `main` is one commit ahead of `origin/main`. | Push the approved commit, then keep the remote current. |
 
-**Stage 1 note:** the audit deliverable is complete. Tasks 1.9 and 1.10 are remediation hygiene items that do not invalidate the audit, but they must be resolved before broad code changes.
+**Stage 1 note:** the audit deliverable is complete. Tasks 1.9 and 1.10 are resolved; Stage 1’s remediation-hygiene items are closed.
 
 ---
 
@@ -101,8 +104,10 @@ There is **no aggregate `npm test` script** and no CI test workflow. The baselin
 | 2.9 | 2 | Make app-domain data survive logout, refresh and a new device | partial | Critical | 2.6 | Encrypted journal and budgeting are browser-local; server-backed persistence is not active for the core journalling experience. | Decide local-only versus synced journal, then implement and test the chosen contract. |
 | 2.10 | 2 | Preserve encrypted journal data during migration | partial | Critical | 2.9 | The encrypted vault exists and is local; the `__adopted` marker is treated as an encrypted record and produces an `atob` error during storage scan. | Move adoption metadata outside the encrypted-record namespace and test an existing-vault upgrade. |
 | 2.11 | 2 | Migrate profile, settings, budget and transaction data | incomplete | High | 2.6 | Budgeting remains local-vault only; mood and theme settings live outside the encrypted vault; no hosted migration path is verified. | Define which data is private local-only and which is account-synced; migrate the latter. |
-| 2.12 | 2 | Write and exercise a migration and rollback runbook | partial | Critical | 2.1 | `supabase/README.md` gives cutover guidance, but no full rollback/recovery rehearsal is recorded. | Add ordered steps, verification queries and a tested rollback point. |
-| 2.13 | 2 | Verify database backup and restore | partial | Critical | 2.1 | A filesystem backup exists for local files; no Supabase backup or restore drill is documented. | Take a hosted backup, restore into a disposable project, and record row-count checks. |
+| 2.12 | 2 | Write and exercise a migration and rollback runbook | Complete | Critical | 2.1 | `docs/migration-rollback.md` documents the down-migration convention, the exact commands, verification queries and what breaks after a rollback. `supabase/rollback/20261104000500_phase6_credit_management.down.sql` reverses the newest migration (four admin credit RPCs, additive only). Rehearsed 5 Nov 2026 via `scripts/rehearse-migration-rollback.sh` on a disposable PostgreSQL 18.6 cluster: migrations 1–8 → fingerprint `86014a0d…`; add migration 9 → `6fe02824…` with 4 functions; down → back to `86014a0d…`, 0 functions, rows unchanged at 7; app build and HTTP 200 on `/`; down repeatable and the migration re-applies. Evidence: `rollback-rehearsal-local.txt`. Migrations 1–8 have no down file and require the dump-restore path. | Add a down file and rehearsal for any migration that creates data-bearing objects. |
+| 2.13 | 2 | Verify database backup and restore | Complete | Critical | 2.1 | Backup taken and verified 5 Nov 2026 (pg_dump 18.6 against server 17.11; 23 tables / 14 rows JSON cross-check, 5-file dump set, decrypt readback intact). Restore **rehearsed** the same day into a disposable local PostgreSQL 18.6 cluster on 127.0.0.1:55432 created and destroyed for the test: 20/20 public tables, 33/33 functions, 9/9 triggers, 14/14 policies, RLS on 20/20, 25/25 foreign keys, 12/12 public rows, 1 auth user with a bcrypt hash, 1 identity, 0 orphan rows across all 25 FKs. Evidence: `restore-rehearsal-local.txt`. The dump carries no platform-level `anon`/`authenticated` grants, so re-apply default privileges after any restore. | Re-run the rehearsal after each new backup. |
+| 2.13a | 2 | Verify application and local-data backup/restore | Complete | Critical | 1.10 | App source archive (199 files; the 194-file pre-documentation archive is retained as `app-source-tested.tar.gz`), complete Git bundle, and AES-encrypted private archive (`.env`, three JSON ledgers, browser-localStorage vault export, previous local backup) created at `/Users/188961/Downloads/PBJ-Gate-A-Backups/20261105T052703Z`. The partial hosted-Supabase export is stored beside them as `supabase-database.tar.gz.enc`. Separate restore at `/Users/188961/Downloads/PBJ-Gate-A-Restore/20261105T052703Z` passed `npm ci`, `npm run lint` and `npm run build`; 8/8 private hashes match. | See `docs/backup-restore.md`; re-run after material source/data changes. |
+| 2.13b | 2 | Verify browser-vault backup decryption | Complete | Critical | 2.13a | Decrypt-verified on 5 Nov 2026 with the real vault password entered at a hidden prompt: 600,000 PBKDF2 iterations accepted, 2 collections (`serene_ai_conversations`, `serene_mood_entries`), 2 records, 0 duplicate ids, 0 malformed, 1 `__adopted` marker skipped, `VAULT_VERIFY_OK`, report PASS at `/Users/188961/Downloads/PBJ-Gate-A-Backups/20261105T052703Z/vault-verification-report.txt`. The export has no journal collection, so journal entries are not covered. | Re-run the verifier after any new vault export. |
 | 2.14 | 2 | Define retention, export and account-deletion behaviour | incomplete | High | 2.12, 3.13 | No complete deletion/export workflow exists for server-side account, journal, usage or billing records. | Define retention policy and implement export/delete paths before public launch. |
 
 **Stage 2 acceptance gap:** the database is connected, but “connected” is not the same as “single source of truth.” Auth, wallets, usage, settings and subscriptions still have parallel representations.
@@ -252,7 +257,7 @@ There is **no aggregate `npm test` script** and no CI test workflow. The baselin
 | Admin overview | JSON overview versus Supabase overview/analytics routes | The dashboard can present conflicting numbers. | One source per metric, stated in the response/UI. |
 | Budgeting | Local encrypted vault versus unused server persistence | Data is device-bound and absent after reinstall. | Product decision: local-only by design, or synced with ownership and encryption rules. |
 | Journal | Browser-local encrypted vault versus intended account experience | No multi-device recovery; deletion/export story is unclear. | Product decision, documented and tested. |
-| Deployment | Express/Supabase server versus GitHub Pages static workflow | Deployed site lacks the API and auth it needs. | A Node-capable host or an explicitly static build with no server features. |
+| Deployment | Express/Supabase server; the incompatible GitHub Pages workflow was removed | No static workflow remains; a Node host with persistent storage and secrets is still required. | A Node-capable host or an explicitly static build with no server features. |
 
 ---
 
@@ -265,11 +270,11 @@ There is **no aggregate `npm test` script** and no CI test workflow. The baselin
 | S3 | Two local credit wallets exist; the migration test expects one. | Ambiguous ownership and balance migration risk. | Critical | Reconcile wallets before cutover. |
 | S4 | Hosted RLS has not been proven with two real users. | Cross-user access could exist despite local tests. | Critical | Execute a two-account isolation matrix. |
 | S5 | RevenueCat webhook verification is not configured. | Entitlements cannot be trusted from a webhook in production. | High | Configure the secret and verify a signed webhook. |
-| S6 | GitHub Pages deployment cannot run Express or Supabase APIs. | The deployed app would lose auth, AI and billing routes. | High | Replace the workflow or remove it. |
+| S6 | GitHub Pages deployment cannot run Express or Supabase APIs. | Resolved 5 Nov 2026: the Pages workflow was removed; README and `docs/deployment.md` now require a Node/Express host. External cleanup completed and verified 5 Nov 2026: GitHub Pages disabled (Pages API returns 404 and repository `has_pages = false`, so no Pages site is configured) and the remote `gh-pages` branch deleted (`git ls-remote --heads origin` lists `main` only). Remote `main` and the application source are intact. No production deployment was performed. | — | Nothing further; re-check only if a static host is proposed again. |
 | S7 | CSP blocks external meal/workout images and the routine ding. | Visible broken media and no timer sound. | Medium | Self-host assets or narrow the CSP. |
 | S8 | Mood/theme settings live outside the encrypted vault. | Some preferences are readable in plain browser storage. | Low | Decide whether they are sensitive; move them if required. |
 | S9 | No complete account deletion/export path. | Privacy and data-lifecycle obligations are unmet. | High | Implement deletion, export and retention rules. |
-| S10 | No Git repository. | No reliable diff, rollback or review trail for remediation. | Critical | Initialise and commit the audited baseline. |
+| S10 | Version-control checkpoint was missing. | Resolved 5 Nov 2026: Git initialised; initial commit `316c640`; `.gitignore` commit `ed50ec4`; remote `origin/main` still at `316c640`. | — | Push the approved commit and keep the remote current. |
 | S11 | Build produces a 2.2 MB client chunk. | Slower first load, especially on mobile. | Low | Add route-level code splitting after correctness work. |
 | S12 | No aggregate test command or CI tests. | Regressions can ship without a release gate. | High | Add `npm test` and run it in CI. |
 
@@ -289,7 +294,7 @@ There is **no aggregate `npm test` script** and no CI test workflow. The baselin
 | Admin identity | No admin user | `/admin/ai` cannot be accepted with normal access. |
 | Google Calendar | Disabled | Calendar journey is unavailable. |
 | Apple Health | Placeholder | Health integration is not functional. |
-| GitHub Pages | Static workflow present | Incompatible with the live server architecture. |
+| GitHub Pages | Workflow removed | No static deployment path remains; a Node host is still unselected. |
 
 ---
 
@@ -317,10 +322,12 @@ There is **no aggregate `npm test` script** and no CI test workflow. The baselin
 
 ### Gate A — Make the baseline safe
 
-1. **1.10** Initialise Git and commit the audited baseline.
-2. **2.12–2.13** Write and rehearse migration rollback and database restore.
-3. **1.9** Correct stale documentation so operators are not following the wrong deployment or migration model.
-4. **S6** Remove or replace the GitHub Pages deployment path.
+1. **1.10** Initialise Git and commit the audited baseline. **Complete.**
+2. **2.12–2.13** Write and rehearse migration rollback and database restore. **Both complete: the dump was restored into a disposable cluster, and the newest migration's down file was rehearsed to an identical schema fingerprint with rows preserved.**
+3. **1.9** Correct stale documentation so operators are not following the wrong deployment or migration model. **Complete.**
+4. **S6** Remove or replace the GitHub Pages deployment path. **Complete and verified externally: Pages disabled, remote `gh-pages` deleted, remote `main` intact.**
+
+**Gate A status: complete and verified (5 November 2026).** Documentation, deployment hygiene, application/local backup, hosted Supabase backup and restore, browser-vault decryption, the migration rollback rehearsal, and the external GitHub Pages/`gh-pages` cleanup are all done and evidenced. Remaining work belongs to Gate B and later: Supabase acceptance (identity, ownership, RLS with two accounts), not Gate A.
 
 ### Gate B — Establish identity and ownership
 
@@ -371,7 +378,7 @@ There is **no aggregate `npm test` script** and no CI test workflow. The baselin
 | Is Supabase Auth the only account system? | Determines wallet ownership, admin access and migration. | Yes; migrate or retire legacy accounts. |
 | Is the encrypted journal local-only or account-synced? | Determines Stage 2 storage, recovery and deletion design. | Keep local-only for launch if recovery limits are disclosed; do not imply cloud sync. |
 | Which AI provider launches? | Blocks activation, pricing and live evaluation. | Enable one proven provider with verified model prices; defer Gemini unless it is a hard requirement. |
-| Is GitHub Pages still a target? | The current workflow cannot serve the application. | No; use a Node-capable host or remove server features from the static build. |
+| Is GitHub Pages still a target? | Resolved 5 Nov 2026: the workflow is removed because it cannot serve the application. A Node host still needs to be selected. | No; use a Node-capable host and do not restore the static workflow. |
 | What is the production billing path? | Sandbox checkout is not a launch-ready entitlement flow. | RevenueCat with verified webhook, hosted Paywall and tested downgrade/expiry states. |
 | What data must be exportable/deletable? | Blocks privacy and retention acceptance. | Define the record set, then implement export and deletion for auth, profile, journal, usage and billing. |
 | Who owns the first admin account? | Blocks Stage 6 acceptance. | One named operator, provisioned server-side, with audit enabled. |
@@ -388,17 +395,18 @@ These items were **not** proven and must not be reported as working:
 - No real administrator signed into `/admin/ai`.
 - No AI request was made because AI and all providers are disabled.
 - No RevenueCat purchase was completed; no signed webhook was delivered.
-- No production deployment was verified; the GitHub Pages workflow is known to be incompatible.
+- No production deployment was verified; the incompatible GitHub Pages workflow was removed, but no Node host has been selected or configured.
 - No browser-level end-to-end or mobile viewport suite exists.
 - Build and typecheck were verified, but the production server was not load-tested.
-- The tracker records a filesystem backup, not a tested database backup/restore.
+- The hosted Supabase backup was restored into a disposable local PostgreSQL 18.6 cluster on 5 Nov 2026 (20/20 tables, 25/25 FKs, 12/12 public rows, 0 orphan rows); the evidence file is `restore-rehearsal-local.txt`. Platform-level `anon`/`authenticated` grants are not in the dump and must be re-applied after a restore (2.13).
+- The browser-vault backup is a point-in-time ciphertext export from `http://127.0.0.1:3100`. It was decrypt-verified with the real password on 5 Nov 2026 (2 collections, 2 records, PASS); it has no journal collection, so journal contents are not covered (2.13b).
 
 ## 15. Downstream context (Stages 7–10; not scored here)
 
 The later roadmap stages depend on the gates above. Observed blockers:
 
 - **Monetisation:** sandbox checkout only; no completed purchase, webhook verification, hosted Paywall or production keys.
-- **Distribution:** there is no verified Node-capable production host; the checked-in GitHub Pages workflow cannot serve auth, AI or billing APIs.
+- **Distribution:** there is no verified Node-capable production host. The incompatible GitHub Pages workflow has been removed, but the Node host, TLS, DNS and secrets still need to be supplied.
 - **Lifecycle messaging:** email verification is off and no broader transactional email flow is verified.
 - **Retention and account lifecycle:** export, deletion and retention rules are incomplete.
 - **Cloud continuity:** journal and budget data are local-only, so a new device or cleared browser loses the experience unless the product explicitly treats that as local-first.

@@ -30,6 +30,21 @@ npx supabase link --project-ref PROJECT_REF
 npx supabase db push --remote
 ```
 
+## Rollback
+
+Every reversible migration gets a matching down file in `supabase/rollback/`, named after the
+migration. The newest migration has a rehearsed rollback:
+
+```bash
+bash scripts/rehearse-migration-rollback.sh   # proves it on a disposable cluster
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f supabase/rollback/20261104000500_phase6_credit_management.down.sql
+```
+
+Do not invent a rollback for a migration that created tables with live data; restore the
+verified dump instead. Full procedure, verification queries, rehearsal results and limits:
+`docs/migration-rollback.md`.
+
 For a disposable local/CI database:
 
 ```bash

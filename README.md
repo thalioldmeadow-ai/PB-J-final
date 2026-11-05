@@ -6,37 +6,28 @@ The app runs with **no API keys**: the capture box, the coach's built-in replies
 
 ---
 
-## 🚀 Deployment to GitHub Pages (Static Frontend)
+## 🚀 Deployment requirements
 
-Browsers cannot run raw TypeScript/Vite files (`.tsx`) directly from the source repository. To host the frontend of this application on **GitHub Pages**, it must be compiled into standard HTML, CSS, and JavaScript.
+This is a **full-stack application**, not a static site. The Vite frontend is served by the
+Express server in `server.ts`, which also provides `/api/auth`, `/api/ai` and `/api/billing`.
 
-We have included an **Automatic GitHub Actions Workflow** (`.github/workflows/deploy.yml`) that builds and deploys your site whenever you push code.
+**GitHub Pages cannot run this application.** A static deployment has no Express server, so
+authentication, AI requests, billing and server-side security controls would be unavailable.
+The previous `gh-pages` workflow has been removed. Do not re-enable GitHub Pages for this
+repository.
 
-### 📋 Steps to Make It Work on GitHub Pages:
+Use a Node-capable host with a persistent filesystem, HTTPS and secret environment variables.
+The minimum production commands are:
 
-#### 1. Enable Workflow Permissions on GitHub
-To allow the GitHub Action to push the built site to your repository:
-1. Go to your GitHub repository in your web browser.
-2. Click **Settings** (top bar) > **Actions** (left sidebar) > **General**.
-3. Scroll down to **Workflow permissions**.
-4. Select **Read and write permissions**.
-5. Click **Save**.
-
-#### 2. Push Your Code to GitHub
-Push your latest changes to the `main` or `master` branch on GitHub:
 ```bash
-git add .
-git commit -m "Deploy Serene Structure"
-git push origin main
+npm ci
+npm run build
+npm start
 ```
 
-#### 3. Enable GitHub Pages in Repository Settings
-Once the GitHub Action run completes in the **Actions** tab:
-1. Go to **Settings** > **Pages** (left sidebar).
-2. Under **Build and deployment** > **Source**, select **Deploy from a branch**.
-3. Under **Branch**, select `gh-pages` and `/ (root)`.
-4. Click **Save**.
-5. Your live app URL will appear at `https://<your-username>.github.io/<your-repo-name>/`.
+Set `APP_ORIGIN`, the Supabase server variables and any AI/billing secrets in the host's
+secret manager, never in the repository. See `docs/deployment.md` for the full checklist and
+the external configuration that still has to be supplied by an operator.
 
 ---
 

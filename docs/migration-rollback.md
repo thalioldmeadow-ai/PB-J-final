@@ -1,0 +1,155 @@
+# Migration rollback runbook
+
+How to reverse a Supabase migration in this repository, what has actually been rehearsed, and
+what to do when no down migration exists. Companion to `docs/database-backup-restore.md`
+(restoring the database) and `supabase/README.md` (applying migrations).
+
+## How migrations are laid out
+
+Migrations are forward-only and applied in filename order:
+
+```
+supabase/migrations/20261103000100_schema.sql
+...
+supabase/migrations/20261104000500_phase6_credit_management.sql
+```
+
+A rollback lives next to them in `supabase/rollback/`, named after the migration:
+
+```
+supabase/rollback/20261104000500_phase6_credit_management.down.sql
+```
+
+`supabase/rollback/<migration-basename>.down.sql` is the convention. A migration with no
+matching down file cannot be reversed by script; use the restore path at the end of this
+document instead.
+
+## What has been rehearsed
+
+`20261104000500_phase6_credit_management.sql` is the newest migration and the only one with a
+tested down file. It is purely additive: it creates four administrator RPCs
+(`admin_credit_management`, `admin_credit_user_detail`, `admin_credit_settings_update`,
+`admin_credit_adjustment`) and grants `EXECUTE` to `service_role`. It creates no table, column,
+policy, trigger or row, so its down migration drops exactly those four functions.
+
+Rehearsal on 5 November 2026, on a disposable PostgreSQL 18.6 cluster created and destroyed for
+the test (port 55433, no Supabase project, no production data):
+
+| Step | Result |
+|---|---|
+| Migrations 1–8 applied | clean, schema fingerprint `86014a0d…` |
+| Migration 9 applied | 4 functions present, fingerprint `6fe02824…`, rows unchanged (7) |
+| Down migration applied | fingerprint back to `86014a0d…`, 0 functions, rows still 7 |
+| App build | pass |
+| App home page on rolled-back schema | HTTP 200 |
+| Down migration run twice | same fingerprint both times |
+| Migration 9 re-applied over its own rollback | fingerprint `6fe02824…`, 4 functions |
+| Down applied again | fingerprint `86014a0d…`, rows 7 |
+
+The fingerprint is an md5 over every table, column (type, nullability, default), function
+signature, policy, trigger, constraint, index and sequence in schema `public`. Two identical
+fingerprints mean the schema is byte-for-byte the same set of objects.
+
+Evidence file: `rollback-rehearsal-local.txt` in the Gate A backup directory.
+
+## Procedure
+
+### 1. Take a checkpoint first
+
+```bash
+npm run supabase:connection          # confirm which project you are pointed at
+# then a fresh dump, using the documented encrypted backup procedure
+```
+
+Never roll back a migration you cannot restore from.
+
+### 2. Rehearse on a disposable database
+
+```bash
+bash scripts/rehearse-migration-rollback.sh
+```
+
+The script builds a temporary cluster, bootstraps the minimal `auth` schema, applies every
+migration except the last, snapshots the fingerprint, applies the last, runs its down
+migration, and asserts the fingerprint returns to the snapshot. It then builds the app,
+starts it, and requires HTTP 200 from `/`. It exits non-zero on any mismatch and cleans up
+the cluster and any scratch files.
+
+Requires `initdb`/`pg_ctl` (Postgres.app is detected automatically) and ports 55433 and 5987
+free. Override with `PBJ_ROLLBACK_PORT` and `PBJ_ROLLBACK_APP_PORT`.
+
+### 3. Apply the rollback to the target database
+
+With the Supabase CLI linked:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f supabase/rollback/20261104000500_phase6_credit_management.down.sql
+```
+
+The connection string belongs in your shell or a password manager, never in this repository or
+a chat message. The down file wraps its work in a transaction and uses `IF EXISTS`, so it is
+safe to run twice.
+
+### 4. Verify
+
+```sql
+-- the four functions must be gone
+select count(*) from pg_proc p
+  join pg_namespace n on n.oid = p.pronamespace
+ where n.nspname = 'public'
+   and p.proname in ('admin_credit_management', 'admin_credit_user_detail',
+                     'admin_credit_settings_update', 'admin_credit_adjustment');
+-- expected 0
+
+-- data must be untouched
+select (select count(*) from public.wallets)
+     + (select count(*) from public.credit_transactions)
+     + (select count(*) from public.profiles) as rows_before_and_after;
+-- expected: the same number you recorded before rolling back
+```
+
+Then check the application: `npm run build`, start the server, load `/`.
+
+### 5. Roll forward again
+
+Re-applying the migration over its own rollback is supported and was rehearsed:
+
+```bash
+npx supabase db push --remote    # or psql -f the migration file
+```
+
+## What breaks after this rollback, and what does not
+
+- **Breaks:** the admin credit overview, user ledger, credit settings and credit adjustment
+  routes. `server/ai/creditAdmin.ts` calls the four dropped RPCs, so those requests return an
+  RPC error until the migration is re-applied. The UI surfaces this as a failed admin request.
+- **Unaffected:** sign-in, profiles, wallets, journal vault storage, AI usage and the phase 5
+  credit functions (`reserve_credits`, `refund_credits`, `import_legacy_wallet`,
+  `admin_adjust_credits`, …), plus every row already in the database.
+
+Rolling back is not a data rollback. It reverses schema objects only. If a migration also
+changed data, its down file must say so explicitly and the run must be treated as destructive.
+
+## When no down migration exists
+
+Older migrations (1–8) create the schema itself, so a mechanical drop would destroy data.
+For those, use the restore path:
+
+1. Apply the encrypted dump from the Gate A backup set into a disposable cluster or new
+   project (`docs/database-backup-restore.md`), confirming row counts.
+2. Point the app at it, or copy the required rows forward.
+3. Record in the tracker which path was used.
+
+Writing a down file for those migrations is possible but must be reviewed object by object;
+a generic "drop everything the migration created" script is unsafe once data depends on it.
+
+## Known limits
+
+- Only migration 9 has a rehearsed down file. This is deliberate: it is the newest, largest
+  surface and the one most likely to be pulled during a rollout.
+- The rehearsal bootstraps a minimal `auth` schema (users table, `auth.uid()`, the three
+  Supabase roles). Hosted Supabase adds more auth objects; the rehearsal proves the public
+  schema and functions, not platform internals.
+- The app boot check is a real server start and an HTTP 200 on `/`. It does not exercise
+  Supabase HTTP calls, because the rehearsal cluster is not exposed through PostgREST.
