@@ -22,6 +22,8 @@ Apply in filename order:
 7. `migrations/20261104000300_phase6_admin_overview.sql`
 8. `migrations/20261104000400_phase6_usage_analytics.sql`
 9. `migrations/20261104000500_phase6_credit_management.sql`
+10. `migrations/20261110000100_revoke_unnecessary_privileges.sql` — **prepared, not applied**
+11. `migrations/20261110000200_audit_log_account_deletion.sql` — **prepared, not applied**
 
 With the Supabase CLI linked to a project (the CLI may prompt for the database password):
 
@@ -29,6 +31,33 @@ With the Supabase CLI linked to a project (the CLI may prompt for the database p
 npx supabase link --project-ref PROJECT_REF
 npx supabase db push --remote
 ```
+
+## Security verification
+
+Hosted RLS, two-account isolation, administrator access and the admin mutation path each have a
+repeatable check:
+
+```bash
+npm run security:rls-catalog                 # pg_class, pg_policies and grants, read-only
+npm run accounts:rls                         # two real accounts, 39 checks
+npx tsx scripts/verify-admin-access.ts       # positive admin access
+npx tsx scripts/verify-admin-mutations.ts    # admin mutation on disposable accounts
+```
+
+Results, limits and the break-glass retirement plan: `docs/security-verification.md`.
+
+Migration 10 revokes TRUNCATE/REFERENCES/TRIGGER from `authenticated` and `anon` and removes
+them from the default privileges for future tables. It has a matching down file at
+`rollback/20261110000100_revoke_unnecessary_privileges.down.sql` and is **not applied to the
+hosted database** until approved. Apply with `psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 -f`
+and re-run `security:rls-catalog`; the TRUNCATE check must flip to PASS.
+
+Migration 11 fixes the account-deletion blocker: the append-only rule now permits a one-way
+redaction of the four account-reference columns, and a `BEFORE DELETE` trigger on `profiles`
+performs it (plus writes an `account.deleted` system row) for every deletion path. History,
+evidence columns and mutation denial are preserved. Both migrations are unapplied; the
+approval package, exact commands and verification plan are in
+`docs/migration-10-deployment.md`, and the design is in `docs/account-deletion.md`.
 
 ## Rollback
 

@@ -10,6 +10,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 PORT="${PBJ_ROLLBACK_PORT:-55433}"
 APP_PORT="${PBJ_ROLLBACK_APP_PORT:-5987}"
+EVIDENCE_DIR="${PBJ_EVIDENCE_DIR:-/Users/188961/Downloads/PBJ-Gate-A-Backups/20261105T052703Z}"
 PGBIN="${PGBIN:-/Applications/Postgres.app/Contents/Versions/18/bin}"
 if [ ! -x "$PGBIN/initdb" ]; then PGBIN="$(dirname "$(command -v initdb)")"; fi
 [ -x "$PGBIN/initdb" ] || { echo "FAIL: no initdb found"; exit 2; }
@@ -34,6 +35,10 @@ TOTAL=${#MIGRATIONS[@]}
 LAST="${MIGRATIONS[$((TOTAL-1))]}"
 DOWN="supabase/rollback/$(basename "${LAST%.sql}").down.sql"
 [ -f "$DOWN" ] || { echo "FAIL: missing down migration $DOWN"; exit 2; }
+# Migration 9's down file drops four administrator RPCs, so its rehearsal also
+# asserts that count. Every other target migration is proved by the fingerprint.
+TARGET_IS_PHASE6_CREDIT=0
+case "$(basename "$LAST")" in 20261104000500_*) TARGET_IS_PHASE6_CREDIT=1 ;; esac
 echo "TARGET_MIGRATION=$(basename "$LAST")"
 echo "DOWN_MIGRATION=$DOWN"
 echo "CHAIN_LENGTH=$TOTAL"
@@ -135,13 +140,13 @@ done
 FP_BASE="$(fp)"; ROWS_BASE="$(rows)"
 echo "FP_BASE=$FP_BASE"
 echo "ROWS_BASE=$ROWS_BASE"
-check "functions_before_migration" "$(rpc_count)" "0"
+[ "$TARGET_IS_PHASE6_CREDIT" -eq 1 ] && check "functions_before_migration" "$(rpc_count)" "0" || true
 
 echo "--- apply target migration ---"
 apply_file "$LAST"
 FP_FULL="$(fp)"; ROWS_FULL="$(rows)"
 echo "FP_FULL=$FP_FULL"
-check "functions_after_migration" "$(rpc_count)" "4"
+[ "$TARGET_IS_PHASE6_CREDIT" -eq 1 ] && check "functions_after_migration" "$(rpc_count)" "4" || true
 check "rows_unchanged_by_migration" "$ROWS_FULL" "$ROWS_BASE"
 [ "$FP_FULL" != "$FP_BASE" ] && echo "OK   schema_changed_by_migration = yes" || { echo "FAIL schema_changed_by_migration = no"; FAIL=1; }
 
@@ -150,7 +155,7 @@ apply_file "$DOWN"
 FP_DOWN="$(fp)"; ROWS_DOWN="$(rows)"
 echo "FP_DOWN=$FP_DOWN"
 check "schema_restored_to_pre_migration" "$FP_DOWN" "$FP_BASE"
-check "functions_after_rollback" "$(rpc_count)" "0"
+[ "$TARGET_IS_PHASE6_CREDIT" -eq 1 ] && check "functions_after_rollback" "$(rpc_count)" "0" || true
 check "rows_preserved_by_rollback" "$ROWS_DOWN" "$ROWS_BASE"
 
 echo "--- app boots on rolled-back schema ---"
@@ -173,7 +178,7 @@ apply_file "$DOWN"
 check "second_rollback_schema" "$(fp)" "$FP_BASE"
 apply_file "$LAST"
 check "reapplied_schema" "$(fp)" "$FP_FULL"
-check "reapplied_functions" "$(rpc_count)" "4"
+[ "$TARGET_IS_PHASE6_CREDIT" -eq 1 ] && check "reapplied_functions" "$(rpc_count)" "4" || true
 apply_file "$DOWN"
 check "final_schema_after_rollback" "$(fp)" "$FP_BASE"
 check "final_rows" "$(rows)" "$ROWS_BASE"
@@ -213,9 +218,10 @@ untouched, and the server still boots and serves the app.
 Result: PASS
 EOF
   chmod 600 "$SCRATCH/evidence.txt"
-  cp "$SCRATCH/evidence.txt" /Users/188961/Downloads/PBJ-Gate-A-Backups/20261105T052703Z/rollback-rehearsal-local.txt
-  chmod 600 /Users/188961/Downloads/PBJ-Gate-A-Backups/20261105T052703Z/rollback-rehearsal-local.txt
-  echo "EVIDENCE_WRITTEN=rollback-rehearsal-local.txt"
+  mkdir -p "$EVIDENCE_DIR"
+  cp "$SCRATCH/evidence.txt" "$EVIDENCE_DIR/rollback-rehearsal-local.txt"
+  chmod 600 "$EVIDENCE_DIR/rollback-rehearsal-local.txt"
+  echo "EVIDENCE_WRITTEN=$EVIDENCE_DIR/rollback-rehearsal-local.txt"
 else
   echo "ROLLBACK_REHEARSAL=FAIL"
 fi

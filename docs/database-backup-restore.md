@@ -19,6 +19,29 @@ outstanding** (tracker task 2.13).
 The hosted database was **not** reset, restored, migrated or modified. No `db reset`,
 `db push` or restore command was run against it.
 
+## Fresh pre-migration-10 backup (10 November 2026)
+
+Taken read-only through the same session pooler, before migrations 10 and 11 are applied.
+
+- **Staging directory:** `backups/pre-migration-10-20261110T230110Z/` (0700, files 0600)
+- **Archive:** `backups/pre-migration-10-20261110T230110Z.tar.gz.enc` (38,240 bytes,
+  AES-256-CBC/PBKDF2, 310,000 iterations)
+- **Keychain service:** `pbj-pre-migration-10-pgdump-20261110T230110Z`; account is the macOS
+  login user
+- **Contents:** 20 public `CREATE TABLE`, 27 auth `CREATE TABLE`, 20 public `COPY` blocks,
+  3 auth `COPY` blocks (`auth.users`, `auth.identities`, `auth.mfa_factors`, 9 bcrypt hashes),
+  16 `CREATE ROLE`, plus `SHA256SUMS`
+- **Verification:** every completion marker present (`roles.sql` has none by `pg_dumpall`
+  design), decrypt readback byte-identical, all five SHA-256 checksums verified
+- **Restore rehearsal:** PASS in a disposable PostgreSQL 18.6 cluster — 20/20 public tables,
+  33/33 functions, 9/9 triggers, 14/14 policies, RLS 20/20, 25 foreign keys with 0 orphan
+  rows, and row parity with hosted (profiles 9, admin_audit_log 4, wallets 9, credit_requests
+  12, credit_transactions 26, subscriptions 9, credit_actions 4, credit_plans 2, ai_settings 1;
+  `auth.users` 9, `auth.identities` 9, `auth.mfa_factors` 0)
+
+Reproduce with the same `pg_dump`/`pg_dumpall` sequence below, then `tar` + `openssl enc` and a
+`security find-generic-password` readback. Do not print the key or the password.
+
 ## Connection path
 
 The direct host `db.hiigecnrtnvhtfkkoqln.supabase.co` publishes **IPv6 only**; this network

@@ -26,8 +26,7 @@ document instead.
 
 ## What has been rehearsed
 
-`20261104000500_phase6_credit_management.sql` is the newest migration and the only one with a
-tested down file. It is purely additive: it creates four administrator RPCs
+`20261104000500_phase6_credit_management.sql` has a tested down file. It is purely additive: it creates four administrator RPCs
 (`admin_credit_management`, `admin_credit_user_detail`, `admin_credit_settings_update`,
 `admin_credit_adjustment`) and grants `EXECUTE` to `service_role`. It creates no table, column,
 policy, trigger or row, so its down migration drops exactly those four functions.
@@ -51,6 +50,25 @@ signature, policy, trigger, constraint, index and sequence in schema `public`. T
 fingerprints mean the schema is byte-for-byte the same set of objects.
 
 Evidence file: `rollback-rehearsal-local.txt` in the Gate A backup directory.
+
+The newest migration, `20261110000200_audit_log_account_deletion.sql`, also has a rehearsed
+down file. It replaces one trigger function, adds a `BEFORE DELETE` trigger on `profiles` and
+adds its redaction function, so its down file drops those objects and restores the original
+absolute append-only function. Rehearsal on 10 November 2026, same disposable-cluster method:
+
+| Step | Result |
+|---|---|
+| Migrations 1–10 applied | clean, fingerprint `6fe02824…`, 7 rows |
+| Migration 11 applied | fingerprint `2ff502a1…`, rows unchanged (7) |
+| Down migration applied | fingerprint back to `6fe02824…`, rows still 7 |
+| App build and home page | pass, HTTP 200 |
+| Down migration run twice | same fingerprint both times |
+| Migration 11 re-applied over its own rollback | fingerprint `2ff502a1…` |
+
+Evidence: `backups/rollback-rehearsal-m11/rollback-rehearsal-local.txt`. The rehearsal script
+now applies its migration-9 RPC-count assertions only when migration 9 is the newest file, and
+accepts `PBJ_EVIDENCE_DIR` to choose where evidence is written. Redactions performed while the
+migration was applied are not reversed by its down file.
 
 ## Procedure
 
@@ -146,8 +164,8 @@ a generic "drop everything the migration created" script is unsafe once data dep
 
 ## Known limits
 
-- Only migration 9 has a rehearsed down file. This is deliberate: it is the newest, largest
-  surface and the one most likely to be pulled during a rollout.
+- Only migrations 9 and 11 have rehearsed down files. Writing down files for migrations 1–8 is
+  unsafe once data depends on them; use the restore path instead.
 - The rehearsal bootstraps a minimal `auth` schema (users table, `auth.uid()`, the three
   Supabase roles). Hosted Supabase adds more auth objects; the rehearsal proves the public
   schema and functions, not platform internals.

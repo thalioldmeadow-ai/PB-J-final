@@ -127,7 +127,7 @@ try {
   for (const migration of migrations) {
     await exec(fs.readFileSync(path.join(migrationDir, migration), "utf8"));
   }
-  check("all migration files apply", migrations.length === 9, migrations);
+  check("all migration files apply", migrations.length === 11, migrations);
 
   const tables = await rows<{ tablename: string }>(
     "select tablename from pg_tables where schemaname = 'public' order by tablename",

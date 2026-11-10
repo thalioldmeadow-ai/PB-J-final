@@ -1,0 +1,164 @@
+# Security verification — 10 November 2026
+
+Scope: hosted Supabase project `hiigecnrtnvhtfkkoqln`, the running Express app on
+`http://localhost:3000`, and the administrator surface under `/api/ai/admin`.
+Nothing here is inferred from policy files alone: every claim below was produced by a
+run against the hosted database or the running server.
+
+## Repeatable commands
+
+| Command | What it proves |
+|---|---|
+| `npm run security:rls-catalog` | Reads `pg_class`, `pg_policies`, table and routine privileges; compares them with the migrations. Exits non-zero on a mismatch. |
+| `npm run accounts:rls` | Two real accounts: own/cross reads, write denials, RPC denials, admin refusal, vault ownership, anon denial. |
+| `npx tsx scripts/verify-admin-access.ts` | Positive admin access. With `TEST_ADMIN_EMAIL` it uses the `admin_users` path; otherwise the break-glass credential. |
+| `npx tsx scripts/verify-admin-mutations.ts` | Authorised adjustment + idempotency + invalid rejection + audit, on disposable accounts only. |
+| `npm run accounts:verify` | Registration and provisioning for a new Supabase account. |
+| `npm run accounts:deletion:test` | Disposable accounts: delete through the GoTrue cascade, audit rows preserved and redacted, cleanup complete (local replay only). |
+| `npm run supabase:test` / `npm run security:test` | Local migration replay and the RLS/admin suites. |
+
+`security:rls-catalog` uses `SUPABASE_DB_URL` when present. If it is absent it tries the
+session pooler for the project ref using `SUPABASE_DB_PASSWORD`, then runs
+`BEGIN TRANSACTION READ ONLY` and verifies `transaction_read_only=on`. The direct host
+`db.<ref>.supabase.co` does not resolve on this network (IPv6-only), which is why the pooler
+is used. No credential or connection string is printed. For a least-privilege setup, create
+`rls_auditor` with `select` on `public` and `default_transaction_read_only=on`, and point
+`SUPABASE_DB_URL` at it.
+
+## RLS catalog
+
+- 20/20 public tables have `relrowsecurity = true`; `relforcerowsecurity = false` on all
+  (the service role is the owning server identity and must bypass RLS).
+- 14 policies exist and match the 14 declared in migrations exactly: none missing, none
+  undeclared.
+- 12/12 own-row policies bind to `auth.uid()` in USING and, where applicable, WITH CHECK.
+- Non-SELECT policies are owner-bound: `profiles_update_own`, `vault_records_insert_own`,
+  `vault_records_update_own`, `vault_records_delete_own`.
+- `anon` holds zero table privileges. `authenticated` holds no INSERT/UPDATE/DELETE on any
+  financial table; row writes are limited to `vault_records` plus column-level
+  `UPDATE (display_name, age_band, settings, updated_at)` on `profiles`.
+- 10 sensitive routines are not executable by `anon`, `authenticated` or `PUBLIC`;
+  `is_admin()` remains executable by signed-in users.
+
+No table that should have RLS is missing it, and no user-owned table lacks a policy.
+
+## Two-account verification
+
+Accounts: A `thalioldmeadow@gmail.com` (`015abf3d…`), B `thalioldmeadow@outlook.com`
+(`025eba54…`). Sessions were minted by exchanging a magic-link token (no passwords read,
+no email sent). Result: **39 checks, 0 failed, 0 blocked, 20/20 table probes passing**.
+
+Covered: own/cross profile and wallet reads, unfiltered selects returning only self,
+profile and wallet write denials, credit RPC denials, subscription read/plan-change
+denials, webhook rejection, admin API 401/403, admin membership denial, `is_admin()`
+false, audit-table denial, vault own-write plus foreign-insert rejection (a genuine RLS
+policy violation), and no service-role token in served bundles.
+
+## Administrator access
+
+| Path | Result | Evidence |
+|---|---|---|
+| Break-glass (`AI_ADMIN_TOKEN`) | PASS | 6/6 read-only endpoints 200; anonymous 401. |
+| `admin_users` (Supabase session) | PASS | Temporary admin created server-side: profile present, admin row present, `isSupabaseAdmin()` true, 6/6 read-only endpoints 200. |
+| Ordinary users while an admin exists | PASS | 403 `administrator_required` on admin endpoints; credit adjustment refused. |
+| Cleanup | PASS | Temporary admin deleted; `admin_users` back to 0 rows. |
+
+## Administrator mutation (disposable data)
+
+`scripts/verify-admin-mutations.ts` creates (or reuses) a disposable administrator and a
+disposable target account, adjusts only that target, then removes the administrator
+privilege. It snapshots every other wallet and requires them unchanged. **11 checks, 0
+failed:** authorised adjustment 100→125 with a matching `credit_transactions` row,
+idempotent replay (`duplicate=true`, balance unchanged), audit row written
+(`credits.adjust`), five invalid attempts rejected (`bad_adjustment_amount`,
+`adjustment_reason_required`, `bad_user_id`, `wallet_not_found`), ordinary users refused
+with 403 on both the mutation and the detail read, administrator detail read 200, and 7
+non-disposable wallets unchanged.
+
+**Cleanup limitation (new finding).** Deleting a fixture account fails with
+`Database error deleting user` when that account is referenced by `admin_audit_log`.
+Those foreign keys are `ON DELETE SET NULL`, so deleting the profile performs an UPDATE on
+`admin_audit_log`, which the append-only trigger `prevent_admin_audit_mutation` rejects.
+The harness therefore removes the `admin_users` row (no administrative privilege remains)
+but reports the account deletion as retained rather than claiming success. Two
+`pbj.*.mutation.*@example.com` fixture accounts remain as a result.
+
+This also blocks real account deletion: any user who has ever been the actor or target of
+an admin audit row cannot be deleted through Supabase Auth. Fix before shipping
+self-service deletion (tracker 3.13): allow the trigger to accept a system-driven
+NULL-ing of `admin_user_id`/`target_user_id` while still rejecting any other UPDATE or
+DELETE, or store those references without a cascading FK and anonymise them explicitly.
+
+## Migration status
+
+| Migration | State |
+|---|---|
+| `20261103000100` … `20261104000500` (9 files) | Applied to hosted; catalog matches. |
+| `20261110000100_revoke_unnecessary_privileges.sql` | **Prepared, NOT applied.** Revokes TRUNCATE/REFERENCES/TRIGGER from `authenticated` and `anon` on all public tables, and revokes them in `alter default privileges` so future tables do not inherit them. |
+| `supabase/rollback/20261110000100_…down.sql` | Restores those three privileges to `authenticated` only; `anon` stays at none. |
+| `20261110000200_audit_log_account_deletion.sql` | **Prepared, NOT applied.** Narrows the append-only rule to a one-way redaction of account references and adds a `BEFORE DELETE` trigger on `profiles` that redacts them and records an `account.deleted` system row. |
+| `supabase/rollback/20261110000200_…down.sql` | Drops the trigger and function and restores the absolute append-only rule. Redactions already performed are not reversible. |
+
+Local replay (`npm run supabase:test`, `npm run security:test`) passes with the migration in
+the set. Hosted privileges are unchanged until the migration is applied with approval:
+
+```bash
+psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
+  -f supabase/migrations/20261110000100_revoke_unnecessary_privileges.sql
+```
+
+Nothing in the app depends on these privileges: end users never create foreign keys or
+triggers, and PostgREST exposes no TRUNCATE. Re-run `security:rls-catalog` afterwards; the
+"Authenticated role holds no TRUNCATE privilege" check must flip to PASS.
+
+## Break-glass credential (`AI_ADMIN_TOKEN`)
+
+**Where it is used**
+
+| Location | Role |
+|---|---|
+| `server/ai/overrides.ts` (`adminConfigured`, `adminTokenMatches`) | Reads the env value; compares SHA-256 digests in constant time. |
+| `server/security/adminAuth.ts` | Accepts `Authorization: Bearer <token>` or `x-admin-token`; checks break-glass **before** the Supabase JWT path; records a 16-hex SHA-256 fingerprint as the audit actor, never the token. |
+| `src/pages/AdminAi.tsx` | Operator pastes the token; it is kept in `sessionStorage` for the tab, never in localStorage or the vault. |
+| `.env.example`, `supabase/README.md`, `docs/ai-privacy-and-compliance.md` | Documentation of the temporary path. |
+| Tests | Set it as a fixture to exercise the middleware. |
+
+**Protection today:** server-only environment value, never returned by any endpoint or
+embedded in a bundle; constant-time comparison; not logged; audit stores a fingerprint only.
+**Weaknesses:** a single long-lived shared secret with full admin authority, no expiry, no
+per-person attribution, and no rotation history.
+
+**Retirement plan (not executed)**
+
+1. Provision at least one permanent administrator through `scripts/provision-test-admin.ts`
+   (or the SQL in `supabase/README.md`) and have that person sign in normally.
+2. Verify the `admin_users` path: `TEST_ADMIN_EMAIL=<admin> npx tsx scripts/verify-admin-access.ts`
+   → 6/6 endpoints 200, and an ordinary account still gets 403.
+3. Remove `AI_ADMIN_TOKEN` from `.env` and from the host's secret store, then restart.
+4. Verify break-glass is rejected (`Authorization: Bearer <old value>` → 401
+   `invalid_admin_credentials`) while the administrator path still returns 200.
+5. Remove the operator-token UI from `AdminAi.tsx`, then delete `adminConfigured` /
+   `adminTokenMatches` and their tests in a follow-up release.
+6. Keep a documented emergency procedure: temporarily re-set the variable, use it, remove
+   it again, and review `admin_audit_log` for `break_glass:` actors.
+
+Do not remove the token before steps 1–2 pass; with `admin_users` empty it is the only
+working administrative path.
+
+## Outstanding findings and limits
+
+- TRUNCATE/REFERENCES/TRIGGER remain granted to `authenticated` until the prepared
+  migration is applied. Not reachable through PostgREST (no TRUNCATE verb, no DDL), but
+  unnecessary and RLS-exempt if it ever became reachable.
+- **Account deletion was blocked for any user referenced by `admin_audit_log`** (the
+append-only trigger rejected the FK's `SET NULL`). Migration 11 fixes it and passes locally
+(27/27, disposable accounts); it is **not applied to the hosted project yet**, so hosted
+deletion still fails and the two disposable fixture accounts remain until it is approved. See
+`docs/account-deletion.md`.
+- The break-glass credential is still configured (see plan above).
+- No administrator exists at rest; the admin dashboard is unusable until one is provisioned.
+- Admin mutation coverage is one adjustment plus refusals; settings, spending and
+  reconciliation mutations are not exercised.
+- `relforcerowsecurity = false` everywhere by design; keep the service-role key server-only.
+- Email confirmation, AI provider settlement, RevenueCat purchase/webhook lifecycle and
+  legacy credit migration remain unverified (tracked in `docs/development-tracker.md`).
