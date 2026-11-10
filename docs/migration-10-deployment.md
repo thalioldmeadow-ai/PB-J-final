@@ -1,22 +1,22 @@
 # Migration 10 deployment package
 
-**Approved and applied to the hosted project on 10 November 2026 (23:26–23:36 UTC).**
-Project `hiigecnrtnvhtfkkoqln`, PostgreSQL 17.11, session pooler
-`aws-0-eu-west-1.pooler.supabase.com:5432`.
+**Approved and applied to the hosted project on 10 November 2026, starting immediately after
+the 23:26:53Z pre-change snapshot.** Project `hiigecnrtnvhtfkkoqln`, PostgreSQL 17.11, session
+pooler `aws-0-eu-west-1.pooler.supabase.com:5432`.
 
-Deployment result: migration 10 applied at 23:27Z and migration 11 at 23:29Z, each in its own
-`psql --single-transaction -v ON_ERROR_STOP=1` session; both versions recorded in
-`supabase_migrations.schema_migrations` at 23:30Z. Hosted catalog audit 12/12 checks pass;
-two-account audit 39/39 with 20/20 table probes; local suites 28/28, 58/58 plus 30/30 admin,
-27/27 deletion; hosted account deletion verified with a disposable account. No rollback was
-needed.
+Deployment result: migrations 10 and 11 applied in that order, each in its own
+`psql --single-transaction -v ON_ERROR_STOP=1` session; both versions were present in
+`supabase_migrations.schema_migrations` before the 23:31Z verification run. Hosted catalog
+audit 12/12 checks pass; two-account audit 39/39 with 20/20 table probes; local suites 28/28,
+58/58 plus 30/30 admin, 27/27 deletion; hosted account deletion verified with a disposable
+account. No rollback was needed.
 
 Migrations in scope:
 
 | Order | File | State |
 |---|---|---|
-| 10 | `supabase/migrations/20261110000100_revoke_unnecessary_privileges.sql` | **applied** 10 Nov 2026 23:27Z |
-| 11 | `supabase/migrations/20261110000200_audit_log_account_deletion.sql` | **applied** 10 Nov 2026 23:29Z |
+| 10 | `supabase/migrations/20261110000100_revoke_unnecessary_privileges.sql` | **applied** 10 Nov 2026 |
+| 11 | `supabase/migrations/20261110000200_audit_log_account_deletion.sql` | **applied** 10 Nov 2026 |
 
 ## 1. Hosted pre-state (measured, read-only)
 
