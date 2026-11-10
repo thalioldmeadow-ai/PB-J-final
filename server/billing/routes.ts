@@ -13,6 +13,7 @@ import {
   creditSummary,
   findCreditAccountByRevenueCatIds,
 } from "../ai/credits";
+import { isSupabaseCreditUser, supabaseCreditSummary } from "../ai/supabaseCredits";
 import { authUser, requireAuth } from "../auth";
 import {
   BillingError,
@@ -73,7 +74,9 @@ router.post("/revenuecat/sync", requireAuth, async (req: Request, res: Response)
     return res.json({
       ok: true,
       verification,
-      credits: creditSummary(user.id),
+      credits: isSupabaseCreditUser(user.id)
+        ? await supabaseCreditSummary(user.id)
+        : creditSummary(user.id),
     });
   } catch (error) {
     return fail(res, error);

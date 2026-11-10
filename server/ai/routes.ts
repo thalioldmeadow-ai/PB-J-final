@@ -8,7 +8,6 @@ import express, { Request, Response } from "express";
 import { AgeBand, ProviderId, describeConfig, loadAiConfig } from "./config";
 import {
   CreditError,
-  assertAttachmentAccess,
   classifyCreditAction,
   claimCreditAccount,
   creditHistory,
@@ -17,14 +16,77 @@ import {
   refundCredits,
   reserveCredits,
   settleCredits,
+  subscriptionEntitlements,
   validRequestId,
+  type CreditActionKey,
 } from "./credits";
+import {
+  isSupabaseCreditUser,
+  refundSupabaseCredits,
+  reserveSupabaseCredits,
+  settleSupabaseCredits,
+  supabaseCreditHistory,
+  supabaseCreditSummary,
+  supabaseSubscriptionEntitlements,
+} from "./supabaseCredits";
 import { authUser, optionalAuth, requireAuth } from "../auth";
 import { listModels } from "./providers";
 import { AiError, ChatRequest, chat, chatStream } from "./service";
 import { clientUsage, recordRequest, recordSafety, summariseUsage, userUsage } from "./usage";
 
 const router = express.Router();
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Supabase accounts keep their balance in Postgres. Only accounts created
+ * before the migration still use the local JSON ledger.
+ */
+const hostedCredits = (userId: string): boolean =>
+  UUID_PATTERN.test(userId) && isSupabaseCreditUser(userId);
+
+const entitlementsFor = async (userId: string) =>
+  hostedCredits(userId) ? supabaseSubscriptionEntitlements(userId) : subscriptionEntitlements(userId);
+
+/** The Plus-only attachment rule, evaluated against the right plan. */
+const assertAttachments = async (userId: string, count: number) => {
+  const entitlements = await entitlementsFor(userId);
+  if (count <= 0) return entitlements;
+  if (!entitlements.advancedFeatures || entitlements.maxAttachments <= 0) {
+    throw new CreditError(
+      "File attachments are a Plus feature. Upgrade to send images or files with a message.",
+      403,
+      "plus_required",
+    );
+  }
+  if (count > entitlements.maxAttachments) {
+    throw new CreditError(
+      `Your plan allows ${entitlements.maxAttachments} attachment${entitlements.maxAttachments === 1 ? "" : "s"} per message.`,
+      403,
+      "attachment_limit",
+    );
+  }
+  return entitlements;
+};
+
+const reserveFor = async (input: { userId: string; action: CreditActionKey; requestId: string }) =>
+  hostedCredits(input.userId) ? reserveSupabaseCredits(input) : reserveCredits(input);
+
+const settleFor = async (input: { userId: string; requestId: string }) =>
+  hostedCredits(input.userId) ? settleSupabaseCredits(input) : settleCredits(input);
+
+const refundFor = async (input: { userId: string; requestId: string }) =>
+  hostedCredits(input.userId) ? refundSupabaseCredits(input) : refundCredits(input);
+
+const summaryFor = async (userId: string) =>
+  hostedCredits(userId) ? supabaseCreditSummary(userId) : creditSummary(userId);
+
+const walletFor = async (userId: string) =>
+  hostedCredits(userId) ? supabaseCreditSummary(userId) : ensureCreditAccount(userId);
+
+const historyFor = async (userId: string, limit: number) =>
+  hostedCredits(userId) ? supabaseCreditHistory(userId, limit) : creditHistory(userId, limit);
 
 const minuteHits = new Map<string, { count: number; resetAt: number }>();
 
@@ -55,9 +117,9 @@ const requestId = (req: Request): string => {
   return value;
 };
 
-const refundQuietly = (userId: string, id: string) => {
+const refundQuietly = async (userId: string, id: string) => {
   try {
-    return refundCredits({ userId, requestId: id });
+    return await refundFor({ userId, requestId: id });
   } catch {
     return undefined;
   }
@@ -107,26 +169,26 @@ const publicUsage = () => {
 };
 
 /** Create or return the one wallet owned by the verified account. */
-router.post("/credits/register", requireAuth, (req: Request, res: Response) => {
+router.post("/credits/register", requireAuth, async (req: Request, res: Response) => {
   if (isRateLimited(req)) {
     res.setHeader("Retry-After", "60");
     return res.status(429).json({ error: "Try again in a minute.", code: "rate_limited" });
   }
   try {
-    const summary = ensureCreditAccount(authUser(req)!.id);
+    const summary = await walletFor(authUser(req)!.id);
     return res.json({ ok: true, credits: summary });
   } catch (error) {
     return fail(res, error);
   }
 });
 
-router.post("/wallet", requireAuth, (req: Request, res: Response) => {
+router.post("/wallet", requireAuth, async (req: Request, res: Response) => {
   if (isRateLimited(req)) {
     res.setHeader("Retry-After", "60");
     return res.status(429).json({ error: "Try again in a minute.", code: "rate_limited" });
   }
   try {
-    return res.json({ ok: true, credits: ensureCreditAccount(authUser(req)!.id) });
+    return res.json({ ok: true, credits: await walletFor(authUser(req)!.id) });
   } catch (error) {
     return fail(res, error);
   }
@@ -146,19 +208,19 @@ router.post("/wallet/claim", requireAuth, (req: Request, res: Response) => {
   }
 });
 
-router.get("/credits", (req: Request, res: Response) => {
+router.get("/credits", async (req: Request, res: Response) => {
   try {
     const identity = creditIdentity(req);
-    return res.json({ credits: creditSummary(identity.userId) });
+    return res.json({ credits: await summaryFor(identity.userId) });
   } catch (error) {
     return fail(res, error);
   }
 });
 
-router.get("/credits/history", (req: Request, res: Response) => {
+router.get("/credits/history", async (req: Request, res: Response) => {
   try {
     const identity = creditIdentity(req);
-    return res.json({ history: creditHistory(identity.userId, 30) });
+    return res.json({ history: await historyFor(identity.userId, 30) });
   } catch (error) {
     return fail(res, error);
   }
@@ -335,19 +397,19 @@ router.post("/chat", async (req: Request, res: Response) => {
     request = requestFromBody(req);
     identity = creditIdentity(req);
     id = requestId(req);
-    const entitlements = assertAttachmentAccess(identity.userId, request.attachments.length);
+    const entitlements = await assertAttachments(identity.userId, request.attachments.length);
     action = classifyCreditAction({ mode: request.mode, attachments: request.attachments });
     plan = entitlements.tier;
     request = { ...request, requestId: id, spendAction: action, spendPlan: plan };
-    const reservation = reserveCredits({ userId: identity.userId, action, requestId: id });
+    const reservation = await reserveFor({ userId: identity.userId, action, requestId: id });
     reserved = true;
     reservedCredits = reservation.credits;
 
     const response = await chat({ ...request, entitlements });
     const isSafety = response.model === "safety-guard";
     const credits = isSafety
-      ? refundCredits({ userId: identity.userId, requestId: id })
-      : settleCredits({ userId: identity.userId, requestId: id });
+      ? await refundFor({ userId: identity.userId, requestId: id })
+      : await settleFor({ userId: identity.userId, requestId: id });
     logUsage({
       requestId: id,
       userId: identity.userId,
@@ -370,7 +432,7 @@ router.post("/chat", async (req: Request, res: Response) => {
     // Only the request that created this reservation may release it. A retry
     // rejected as duplicate/in-progress shares the same request id and must
     // never refund the first request while it is still running.
-    if (reserved && identity) refundQuietly(identity.userId, id);
+    if (reserved && identity) await refundQuietly(identity.userId, id);
     if (reserved && identity && !logged) {
       logUsage({
         requestId: id,
@@ -416,11 +478,11 @@ router.post("/chat/stream", async (req: Request, res: Response) => {
     request = requestFromBody(req);
     identity = creditIdentity(req);
     id = requestId(req);
-    const entitlements = assertAttachmentAccess(identity.userId, request.attachments.length);
+    const entitlements = await assertAttachments(identity.userId, request.attachments.length);
     action = classifyCreditAction({ mode: request.mode, attachments: request.attachments });
     plan = entitlements.tier;
     request = { ...request, requestId: id, spendAction: action, spendPlan: plan };
-    const reservation = reserveCredits({ userId: identity.userId, action, requestId: id });
+    const reservation = await reserveFor({ userId: identity.userId, action, requestId: id });
     reserved = true;
     reservedCredits = reservation.credits;
     request = { ...request, entitlements };
@@ -451,7 +513,7 @@ router.post("/chat/stream", async (req: Request, res: Response) => {
   // Refuse before opening the stream, so a browser sees a real status code
   // instead of a 200 carrying an error frame.
   if (!loadAiConfig().enabled) {
-    if (identity) refundQuietly(identity.userId, id);
+    if (identity) await refundQuietly(identity.userId, id);
     logFailure();
     return res.status(503).json({
       error: "The assistant is not configured on this server yet.",
@@ -486,8 +548,8 @@ router.post("/chat/stream", async (req: Request, res: Response) => {
       if (event.type === "done") {
         const isSafety = event.response.model === "safety-guard";
         const credits = isSafety
-          ? refundCredits({ userId: identity.userId, requestId: id })
-          : settleCredits({ userId: identity.userId, requestId: id });
+          ? await refundFor({ userId: identity.userId, requestId: id })
+          : await settleFor({ userId: identity.userId, requestId: id });
         logUsage({
           requestId: id,
           userId: identity.userId,
@@ -510,7 +572,7 @@ router.post("/chat/stream", async (req: Request, res: Response) => {
         continue;
       }
       if (event.type === "error") {
-        const credits = refundQuietly(identity.userId, id);
+        const credits = await refundQuietly(identity.userId, id);
         logFailure();
         settled = true;
         send({ ...event, credits });
@@ -519,7 +581,7 @@ router.post("/chat/stream", async (req: Request, res: Response) => {
       send(event);
     }
   } catch (error) {
-    refundQuietly(identity.userId, id);
+    await refundQuietly(identity.userId, id);
     logFailure();
     settled = true;
     send({
@@ -528,7 +590,7 @@ router.post("/chat/stream", async (req: Request, res: Response) => {
       code: error instanceof AiError ? error.code : "internal",
     });
   } finally {
-    if (!settled && identity) refundQuietly(identity.userId, id);
+    if (!settled && identity) await refundQuietly(identity.userId, id);
     logFailure();
     if (!res.writableEnded) {
       res.write("data: [DONE]\n\n");

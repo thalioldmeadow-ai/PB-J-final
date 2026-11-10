@@ -238,8 +238,13 @@ const authError = (status: number, body: any, fallback: string, code: string): S
     );
   }
   if (message.includes("password") && (status === 400 || status === 422)) {
+    // The project's password policy is a Supabase setting, not an app constant.
+    // Report its real requirement instead of a minimum that may not match.
+    const requirement = /at least (\d{1,3}) characters?/i.exec(upstreamMessage(body));
     return new SupabaseAuthError(
-      "Use a password of at least 8 characters.",
+      requirement
+        ? `Use a password of at least ${requirement[1]} characters.`
+        : "That password is too weak. Use a longer one.",
       400,
       "weak_password",
     );
