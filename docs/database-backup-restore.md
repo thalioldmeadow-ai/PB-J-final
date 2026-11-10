@@ -42,6 +42,10 @@ Taken read-only through the same session pooler, before migrations 10 and 11 are
 Reproduce with the same `pg_dump`/`pg_dumpall` sequence below, then `tar` + `openssl enc` and a
 `security find-generic-password` readback. Do not print the key or the password.
 
+This backup was the rollback point for the 10 November 2026 application of migrations 10 and
+11. It was re-verified (Keychain key present, decrypt readback identical, all checksums OK)
+immediately before the change, and both migrations then applied without error.
+
 ## Connection path
 
 The direct host `db.hiigecnrtnvhtfkkoqln.supabase.co` publishes **IPv6 only**; this network

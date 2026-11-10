@@ -1,15 +1,22 @@
 # Migration 10 deployment package
 
-**Prepared 10 November 2026 for approval. Nothing in this document has been applied to the
-hosted database.** Project `hiigecnrtnvhtfkkoqln`, PostgreSQL 17.11, session pooler
+**Approved and applied to the hosted project on 10 November 2026 (23:26–23:36 UTC).**
+Project `hiigecnrtnvhtfkkoqln`, PostgreSQL 17.11, session pooler
 `aws-0-eu-west-1.pooler.supabase.com:5432`.
+
+Deployment result: migration 10 applied at 23:27Z and migration 11 at 23:29Z, each in its own
+`psql --single-transaction -v ON_ERROR_STOP=1` session; both versions recorded in
+`supabase_migrations.schema_migrations` at 23:30Z. Hosted catalog audit 12/12 checks pass;
+two-account audit 39/39 with 20/20 table probes; local suites 28/28, 58/58 plus 30/30 admin,
+27/27 deletion; hosted account deletion verified with a disposable account. No rollback was
+needed.
 
 Migrations in scope:
 
 | Order | File | State |
 |---|---|---|
-| 10 | `supabase/migrations/20261110000100_revoke_unnecessary_privileges.sql` | prepared, **not applied** |
-| 11 | `supabase/migrations/20261110000200_audit_log_account_deletion.sql` | prepared, **not applied** |
+| 10 | `supabase/migrations/20261110000100_revoke_unnecessary_privileges.sql` | **applied** 10 Nov 2026 23:27Z |
+| 11 | `supabase/migrations/20261110000200_audit_log_account_deletion.sql` | **applied** 10 Nov 2026 23:29Z |
 
 ## 1. Hosted pre-state (measured, read-only)
 
@@ -198,10 +205,17 @@ Additional local proof already obtained: `npm run accounts:deletion:test` → 27
   identically with migration 11 removed (13/44 vs 14/44), so it is not a regression from this
   work and does not affect the four deployment checks.
 
-## 9. Approval needed
+## 9. Approval and execution record
 
-Approval covers, in order: apply 10, apply 11, record both versions in migration history, and
-run the verification commands. Deleting the two fixture accounts is a separate data change and
-is **not** included.
+Approved and executed in order: migration 10, migration 11, history recording, then the four
+verification commands. Results are in the header of this document and in the deployment report.
 
-**No hosted database change has been made.**
+Deleting the two `pbj.*.mutation.*` fixture accounts was **not** included and remains a
+separate data change requiring its own approval. No administrator access, `AI_ADMIN_TOKEN`,
+email, RevenueCat or AI provider configuration was touched, and `supabase db push` was not
+used.
+
+History note: the Supabase CLI refused the `--remote` flag ordering, so the two history rows
+were written directly (`version`, `name`, `statements`) rather than via
+`supabase migration repair`; `statements` was backfilled with the migration file contents so
+the rows match the shape of the earlier nine.

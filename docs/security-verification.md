@@ -94,13 +94,13 @@ DELETE, or store those references without a cascading FK and anonymise them expl
 | Migration | State |
 |---|---|
 | `20261103000100` … `20261104000500` (9 files) | Applied to hosted; catalog matches. |
-| `20261110000100_revoke_unnecessary_privileges.sql` | **Prepared, NOT applied.** Revokes TRUNCATE/REFERENCES/TRIGGER from `authenticated` and `anon` on all public tables, and revokes them in `alter default privileges` so future tables do not inherit them. |
+| `20261110000100_revoke_unnecessary_privileges.sql` | **Applied 10 Nov 2026.** Revoked TRUNCATE/REFERENCES/TRIGGER from `authenticated` and `anon` on all public tables and in the `postgres` default ACL; the catalog now reports PASS for all three. |
 | `supabase/rollback/20261110000100_…down.sql` | Restores those three privileges to `authenticated` only; `anon` stays at none. |
-| `20261110000200_audit_log_account_deletion.sql` | **Prepared, NOT applied.** Narrows the append-only rule to a one-way redaction of account references and adds a `BEFORE DELETE` trigger on `profiles` that redacts them and records an `account.deleted` system row. |
+| `20261110000200_audit_log_account_deletion.sql` | **Applied 10 Nov 2026.** Narrows the append-only rule to a one-way redaction of account references and adds a `BEFORE DELETE` trigger on `profiles` that redacts them and records an `account.deleted` system row. |
 | `supabase/rollback/20261110000200_…down.sql` | Drops the trigger and function and restores the absolute append-only rule. Redactions already performed are not reversible. |
 
 Local replay (`npm run supabase:test`, `npm run security:test`) passes with the migration in
-the set. Hosted privileges are unchanged until the migration is applied with approval:
+the set. It was applied to the hosted project on 10 November 2026 with:
 
 ```bash
 psql "$SUPABASE_DB_URL" -v ON_ERROR_STOP=1 \
@@ -150,10 +150,11 @@ working administrative path.
 - TRUNCATE/REFERENCES/TRIGGER remain granted to `authenticated` until the prepared
   migration is applied. Not reachable through PostgREST (no TRUNCATE verb, no DDL), but
   unnecessary and RLS-exempt if it ever became reachable.
-- **Account deletion was blocked for any user referenced by `admin_audit_log`** (the
-append-only trigger rejected the FK's `SET NULL`). Migration 11 fixes it and passes locally
-(27/27, disposable accounts); it is **not applied to the hosted project yet**, so hosted
-deletion still fails and the two disposable fixture accounts remain until it is approved. See
+- **Account deletion is fixed and verified on the hosted project.** Migration 11 was applied on
+10 November 2026; a disposable account referenced by a real system audit row was deleted
+successfully, its profile/wallet disappeared, the audit row survived with references redacted,
+and an `account.deleted` tombstone was written. The two `pbj.*.mutation.*` fixture accounts
+remain because deleting real hosted accounts needs separate approval. See
 `docs/account-deletion.md`.
 - The break-glass credential is still configured (see plan above).
 - No administrator exists at rest; the admin dashboard is unusable until one is provisioned.
