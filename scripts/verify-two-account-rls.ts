@@ -558,15 +558,27 @@ note(
 
 // ----------------------------------------------------------- 7. admin tests
 
+const adminRegister = await admin.from("admin_users").select("user_id");
+const adminIds = new Set((adminRegister.data || []).map((row: any) => String(row.user_id)));
+const aIsAdmin = adminIds.has(String(accountA.id));
+const bIsAdmin = adminIds.has(String(accountB.id));
+const EXPECTED_ADMIN = (process.env.TEST_ADMIN_EMAIL || "").trim().toLowerCase();
+const expectedAdminId = EXPECTED_ADMIN ? byEmail(EXPECTED_ADMIN)?.id ?? "" : "";
+
+// The ordinary account is whichever of A/B is not an administrator.
+const ordinaryToken = aIsAdmin ? tokenB : tokenA;
+const ordinaryAccount = aIsAdmin ? accountB : accountA;
+const ordinaryDb = aIsAdmin ? bDb : aDb;
+
 const adminNoAuth = await http("/api/ai/admin/overview");
 const adminWithA = await http("/api/ai/admin/overview", { headers: { authorization: `Bearer ${tokenA}` } });
 const adminWithB = await http("/api/ai/admin/overview", { headers: { authorization: `Bearer ${tokenB}` } });
 note(
   "admin",
-  "Admin API denies anonymous and non-admin sessions",
+  "Admin API denies anonymous and non-administrator sessions",
   adminNoAuth.status === 401 &&
-    [401, 403].includes(adminWithA.status) &&
-    [401, 403].includes(adminWithB.status)
+    (aIsAdmin ? adminWithA.status === 200 : [401, 403].includes(adminWithA.status)) &&
+    (bIsAdmin ? adminWithB.status === 200 : [401, 403].includes(adminWithB.status))
     ? "PASS"
     : "FAIL",
   `anonymous -> ${adminNoAuth.status} ${adminNoAuth.body?.code || ""}; A -> ${adminWithA.status} ${
@@ -574,25 +586,42 @@ note(
   }; B -> ${adminWithB.status} ${adminWithB.body?.code || ""}`,
 );
 
+const ordinaryBalance =
+  ordinaryAccount.id === accountA.id
+    ? aBalance
+    : Number(
+        (await admin.from("wallets").select("balance").eq("user_id", ordinaryAccount.id).maybeSingle()).data
+          ?.balance ?? 0,
+      );
 const adminAdjustHttp = await http("/api/ai/admin/credits/supabase/adjustments", {
   method: "POST",
-  headers: { authorization: `Bearer ${tokenA}` },
-  body: { userId: accountA.id, credits: 1000, reason: "rls probe" },
+  headers: { authorization: `Bearer ${ordinaryToken}` },
+  body: { userId: ordinaryAccount.id, credits: 1000, reason: "rls probe" },
 });
-const walletAfterAdminHttp = await admin.from("wallets").select("balance").eq("user_id", accountA.id).maybeSingle();
+const walletAfterAdminHttp = await admin
+  .from("wallets")
+  .select("balance")
+  .eq("user_id", ordinaryAccount.id)
+  .maybeSingle();
 note(
   "admin",
-  "Non-admin cannot call an admin credit adjustment",
-  [401, 403].includes(adminAdjustHttp.status) && Number(walletAfterAdminHttp.data?.balance) === aBalance ? "PASS" : "FAIL",
-  `POST /api/ai/admin/credits/supabase/adjustments -> ${adminAdjustHttp.status} ${
+  "Non-administrator cannot call an admin credit adjustment",
+  [401, 403].includes(adminAdjustHttp.status) && Number(walletAfterAdminHttp.data?.balance) === ordinaryBalance
+    ? "PASS"
+    : "FAIL",
+  `POST /api/ai/admin/credits/supabase/adjustments as ${ordinaryAccount.email} -> ${adminAdjustHttp.status} ${
     adminAdjustHttp.body?.code || adminAdjustHttp.body?.error || ""
-  }; balance unchanged=${Number(walletAfterAdminHttp.data?.balance) === aBalance}`,
+  }; balance unchanged=${Number(walletAfterAdminHttp.data?.balance) === ordinaryBalance}`,
 );
 
-const aInsertsAdmin = await aDb.from("admin_users").insert({ user_id: accountA.id }).select("user_id");
-const aUpdatesAdmin = await aDb.from("admin_users").update({ created_by: accountA.id }).eq("user_id", accountA.id).select("user_id");
-const aDeletesAdmin = await aDb.from("admin_users").delete().eq("user_id", accountA.id).select("user_id");
-const aReadsAdmin = await aDb.from("admin_users").select("user_id").limit(20);
+const aInsertsAdmin = await ordinaryDb.from("admin_users").insert({ user_id: ordinaryAccount.id }).select("user_id");
+const aUpdatesAdmin = await ordinaryDb
+  .from("admin_users")
+  .update({ created_by: ordinaryAccount.id })
+  .eq("user_id", ordinaryAccount.id)
+  .select("user_id");
+const aDeletesAdmin = await ordinaryDb.from("admin_users").delete().eq("user_id", ordinaryAccount.id).select("user_id");
+const aReadsAdmin = await ordinaryDb.from("admin_users").select("user_id").limit(20);
 note(
   "admin",
   "Accounts cannot grant or change admin membership",
@@ -604,21 +633,38 @@ note(
   }`,
 );
 
-const adminRows = await admin.from("admin_users").select("user_id").in("user_id", [accountA.id, accountB.id]);
 note(
   "admin",
-  "Neither test account is an administrator",
-  (adminRows.data?.length || 0) === 0,
-  `admin_users rows for A/B=${adminRows.data?.length ?? errorText(adminRows.error)}`,
+  "Account B is not an administrator",
+  !bIsAdmin,
+  `admin_users row for B=${bIsAdmin ? "present" : "absent"}`,
+);
+
+note(
+  "admin",
+  "Administrator register contains exactly the approved account",
+  EXPECTED_ADMIN ? adminIds.size === 1 && String(adminRegister.data?.[0]?.user_id) === String(expectedAdminId) : true,
+  EXPECTED_ADMIN
+    ? `admin_users rows=${adminIds.size}; expected=${EXPECTED_ADMIN}`
+    : "set TEST_ADMIN_EMAIL to assert the exact administrator",
 );
 
 const isAdminA = await aDb.rpc("is_admin");
+const isAdminB = await bDb.rpc("is_admin");
 const isAdminForA = await aDb.rpc("is_admin_for", { p_user_id: accountA.id });
 note(
   "admin",
-  "is_admin() is false and is_admin_for() is not callable",
-  !isAdminA.error && isAdminA.data === false && isDenied(isAdminForA) ? "PASS" : "FAIL",
-  `is_admin=${isAdminA.error ? errorText(isAdminA.error) : String(isAdminA.data)}; is_admin_for=${
+  "is_admin() reflects the admin register and is_admin_for() is not callable",
+  !isAdminA.error &&
+    isAdminA.data === aIsAdmin &&
+    !isAdminB.error &&
+    isAdminB.data === bIsAdmin &&
+    isDenied(isAdminForA)
+    ? "PASS"
+    : "FAIL",
+  `is_admin A=${isAdminA.error ? errorText(isAdminA.error) : String(isAdminA.data)} (expected ${aIsAdmin}); B=${
+    isAdminB.error ? errorText(isAdminB.error) : String(isAdminB.data)
+  } (expected ${bIsAdmin}); is_admin_for=${
     isAdminForA.error ? errorText(isAdminForA.error) : JSON.stringify(isAdminForA.data)
   }`,
 );

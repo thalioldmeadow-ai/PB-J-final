@@ -1,8 +1,11 @@
 # Permanent administrator provisioning
 
-**Status:** the process and tooling are ready; **no standing administrator exists** —
-`admin_users` has 0 rows. Hosted promotion needs the operator to name the account and approve
-the write. `AI_ADMIN_TOKEN` remains configured and is not removed by this work.
+**Status:** active since 14 Nov 2026. `admin_users` contains exactly one row,
+`thalioldmeadow@gmail.com` (`015abf3d…`), promoted with
+`npm run admin:provision -- --apply --email thalioldmeadow@gmail.com`. The other real account
+(`thalioldmeadow@outlook.com`) is deliberately ordinary. Hosted verification the same day:
+`admin:endpoints --mutations` 19/19 PASS, anonymous 401, ordinary 403. `AI_ADMIN_TOKEN` remains
+configured and is not removed by this work.
 
 ## How administrator authorisation works
 

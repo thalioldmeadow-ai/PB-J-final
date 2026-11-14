@@ -172,7 +172,7 @@ a generic "drop everything the migration created" script is unsafe once data dep
 - The app boot check is a real server start and an HTTP 200 on `/`. It does not exercise
   Supabase HTTP calls, because the rehearsal cluster is not exposed through PostgREST.
 
-## Migration 12 — `20261110000300_revoke_maintain.sql` (prepared, not applied)
+## Migration 12 — `20261110000300_revoke_maintain.sql` (applied 14 Nov 2026)
 
 Revokes PostgreSQL 17's `MAINTAIN` from `authenticated` and `anon` on every public table and from
 the `postgres` default ACL. Its down file grants `MAINTAIN` back to `authenticated` on the

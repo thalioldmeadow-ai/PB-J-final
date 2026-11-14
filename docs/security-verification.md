@@ -65,15 +65,16 @@ policy violation), and no service-role token in served bundles.
 | Ordinary users while an admin exists | PASS | 403 `administrator_required` on admin endpoints; credit adjustment refused. |
 | Cleanup | PASS | Temporary admin deleted; `admin_users` back to 0 rows. |
 
-### Permanent administrator (prepared, awaiting approval)
+### Permanent administrator (active since 14 Nov 2026)
 
-`admin_users` is still empty, so there is no standing administrator and the dashboard is
-unusable at rest. The promotion tooling is ready: `npm run admin:provision` promotes an
-existing email-confirmed account (no account or password creation, idempotent, refuses
-`@example.com` addresses unless explicitly allowed), and `npm run admin:endpoints` covers every
-read route plus authorization on every mutating route. Neither has been run against the hosted
-administrator path because no administrator has been approved. Process and guarantees:
-`docs/administrator-provisioning.md`.
+`admin_users` contains exactly one row: `thalioldmeadow@gmail.com` (`015abf3d…`), promoted with
+`npm run admin:provision -- --apply` using the service role. The second real account
+(`thalioldmeadow@outlook.com`) is deliberately left ordinary for security testing. Hosted
+verification on 14 Nov 2026: `npm run admin:endpoints --mutations` — 19/19 routes PASS (7 read
+endpoints 200, 2 safe mutation probes, 10 invalid-body probes returning 400 validation codes,
+anonymous 401 and ordinary 403 everywhere); `accounts:rls` 40 checks, 0 failed, 0 blocked. The
+break-glass token is still configured and is retired only after the operator asks. Process and
+guarantees: `docs/administrator-provisioning.md`.
 
 ## Administrator mutation (disposable data)
 
@@ -110,8 +111,8 @@ DELETE, or store those references without a cascading FK and anonymise them expl
 | `supabase/rollback/20261110000100_…down.sql` | Restores those three privileges to `authenticated` only; `anon` stays at none. |
 | `20261110000200_audit_log_account_deletion.sql` | **Applied 10 Nov 2026.** Narrows the append-only rule to a one-way redaction of account references and adds a `BEFORE DELETE` trigger on `profiles` that redacts them and records an `account.deleted` system row. |
 | `supabase/rollback/20261110000200_…down.sql` | Drops the trigger and function and restores the absolute append-only rule. Redactions already performed are not reversible. |
-| `20261110000300_revoke_maintain.sql` | **Prepared, NOT applied.** Revokes PostgreSQL 17's MAINTAIN from `authenticated` and `anon` on public tables and from the `postgres` default ACL. |
-| `supabase/rollback/20261110000300_…down.sql` | Restores MAINTAIN for `authenticated` on existing tables and for both roles in the `postgres` default ACL; `anon` table grants stay at none. |
+| `20261110000300_revoke_maintain.sql` | **Applied 14 Nov 2026.** Revoked PostgreSQL 17's MAINTAIN from `authenticated` (18 → 0 tables) and `anon`, and from the `postgres` default ACL (`anon`/`authenticated` entries removed; `service_role` retained). |
+| `supabase/rollback/20261110000300_…down.sql` | Restores MAINTAIN for `authenticated` on existing tables and for both roles in the `postgres` default ACL; `anon` table grants stay at none. Rehearsed 16/16 and still available. |
 
 Local replay (`npm run supabase:test`, `npm run security:test`) passes with the migration in
 the set. It was applied to the hosted project on 10 November 2026 with:
@@ -144,8 +145,8 @@ per-person attribution, and no rotation history.
 
 **Retirement plan (not executed)**
 
-1. Provision at least one permanent administrator through `scripts/provision-test-admin.ts`
-   (or the SQL in `supabase/README.md`) and have that person sign in normally.
+1. **Done 14 Nov 2026:** the permanent administrator was provisioned with
+   `npm run admin:provision -- --apply --email thalioldmeadow@gmail.com` and signs in normally.
 2. Verify the `admin_users` path: `TEST_ADMIN_EMAIL=<admin> npx tsx scripts/verify-admin-access.ts`
    → 6/6 endpoints 200, and an ordinary account still gets 403.
 3. Remove `AI_ADMIN_TOKEN` from `.env` and from the host's secret store, then restart.
@@ -156,23 +157,24 @@ per-person attribution, and no rotation history.
 6. Keep a documented emergency procedure: temporarily re-set the variable, use it, remove
    it again, and review `admin_audit_log` for `break_glass:` actors.
 
-Do not remove the token before steps 1–2 pass; with `admin_users` empty it is the only
-working administrative path.
+Steps 1–2 now pass, but the token is **retained at the operator's instruction**. Removing it is
+step 3 and needs a separate approval.
 
 ## Outstanding findings and limits
 
-- TRUNCATE/REFERENCES/TRIGGER remain granted to `authenticated` until the prepared
-  migration is applied. Not reachable through PostgREST (no TRUNCATE verb, no DDL), but
-  unnecessary and RLS-exempt if it ever became reachable.
+- TRUNCATE/REFERENCES/TRIGGER were revoked on 10 Nov 2026; the hosted catalog reports no grant
+  for `authenticated` or `anon`.
 - **Account deletion is fixed and verified on the hosted project.** Migration 11 was applied on
 10 November 2026; a disposable account referenced by a real system audit row was deleted
 successfully, its profile/wallet disappeared, the audit row survived with references redacted,
-and an `account.deleted` tombstone was written. The two `pbj.*.mutation.*` fixture accounts
-remain because deleting real hosted accounts needs separate approval. See
-`docs/account-deletion.md`.
-- **`MAINTAIN` is still granted to `authenticated` (18 tables) and to `anon` in the `postgres`
-  default ACL.** Migration 12 (`20261110000300_revoke_maintain.sql`) revokes it and is prepared
-  but not applied. The `supabase_admin`   default ACL cannot be changed by `postgres` (it is not a member), so a table created by that role
+and an `account.deleted` tombstone was written. All seven disposable fixtures (2 mutation, 3 audit, 2 trigger)
+were then deleted on 14 Nov 2026: 9 → 2 accounts, 8 `account.deleted` tombstones, every reference
+redacted, and only the two real accounts remain. See `docs/account-deletion.md`.
+- **`MAINTAIN` was revoked on 14 Nov 2026.** Migration 12 (`20261110000300_revoke_maintain.sql`)
+  removed it from `authenticated` (18 → 0 tables) and `anon` and from the `postgres` default ACL;
+  `service_role` keeps its maintenance rights. Verified hosted: `maintain_authenticated_tables=0`,
+  `maintain_anon_tables=0`, no MAINTAIN in the `postgres` default ACL, and `SELECT` (10 tables),
+  `INSERT` (1), `service_role` TRUNCATE (19) and every row count unchanged. The `supabase_admin`   default ACL cannot be changed by `postgres` (it is not a member), so a table created by that role
   would still inherit the platform grant. Rehearsed 10 Nov 2026 on PostgreSQL 18.6 with a
   simulated platform baseline: the revoke removes MAINTAIN for both roles from tables and the
   default ACL while leaving every other privilege intact, and the down file restores both and is

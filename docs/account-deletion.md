@@ -3,9 +3,12 @@
 **Status:** fixed at the schema level in `supabase/migrations/20261110000200_audit_log_account_deletion.sql`,
 verified on disposable local accounts (27/27 checks), and **applied to the hosted database on
 10 Nov 2026**. Hosted verification: a disposable account referenced by a real audit row was
-deleted, and the two retained `pbj.*.mutation.*@example.com` fixtures were then deleted through
-the same cascade (9→7 accounts) with both audit rows preserved, their evidence intact and every
-reference field redacted. See `docs/security-verification.md`.
+deleted. All disposable fixtures were then removed through the same cascade: the two
+`pbj.*.mutation.*` accounts on 10 Nov 2026 (9→7) and the three `pbj.audit.*` plus two
+`pbj.trigger.*` accounts on 14 Nov 2026 (7→2), each after exact-identity, non-administrator and
+profile checks. Audit evidence was preserved, every reference field redacted, and eight
+`account.deleted` tombstones were written. Only the two real accounts remain. See
+`docs/security-verification.md`.
 
 ## The blocker
 

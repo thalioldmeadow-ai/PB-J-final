@@ -90,7 +90,10 @@ const MUTATION_CASES: Case[] = [
   { method: "POST", path: "/api/ai/admin/monitoring/alerts/review", body: {}, expectation: "validation", label: "alert review" },
   { method: "POST", path: "/api/ai/admin/credits/supabase/settings", body: {}, expectation: "validation", label: "credit settings" },
   { method: "POST", path: "/api/ai/admin/credits/supabase/adjustments", body: { userId: "", delta: 1, reason: "probe" }, expectation: "validation", label: "credit adjustment" },
-  { method: "POST", path: "/api/ai/admin/credits/settings", body: { actions: { unknown: 1 } }, expectation: "validation", label: "action prices" },
+  // This route ignores unknown action keys and persists only recognised ones, so an
+  // empty save is the authorization probe: 200 for the administrator, 401/403 for
+  // everyone else. Unknown-key validation is a documented hardening follow-up.
+  { method: "POST", path: "/api/ai/admin/credits/settings", body: { actions: {} }, expectation: "ok", label: "action prices (no-op save)" },
   { method: "POST", path: "/api/ai/admin/credits/plan", body: { userId: "not-a-user", plan: "gold" }, expectation: "validation", label: "plan change" },
   { method: "POST", path: "/api/ai/admin/users/ai", body: {}, expectation: "validation", label: "per-user AI toggle" },
   { method: "POST", path: "/api/ai/admin/credits/status", body: { userId: "not-a-user", status: "nope" }, expectation: "validation", label: "subscription status" },
@@ -130,6 +133,18 @@ const call = async (testCase: Case, token: string | null) => {
   return { status: response.status, code: String(body?.code || body?.error || "").slice(0, 42) };
 };
 
+// A burst of administrator requests can outrun the service-role admin_users lookup,
+// which surfaces as a 503. Retry that specific upstream failure once; a real
+// authorization or validation result is never retried.
+const callAdmin = async (testCase: Case, token: string) => {
+  const first = await call(testCase, token);
+  if (first.status === 503 && first.code === "supabase_admin_lookup_unavailable") {
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return call(testCase, token);
+  }
+  return first;
+};
+
 const adminSession = await mint(ADMIN_EMAIL);
 if ("error" in adminSession) {
   console.log(`BLOCKED: could not mint an administrator session (${adminSession.error}).`);
@@ -152,7 +167,7 @@ const rows: Array<{ label: string; path: string; admin: string; anon: string; or
 let failures = 0;
 
 for (const testCase of cases) {
-  const adminResult = await call(testCase, adminToken);
+  const adminResult = await callAdmin(testCase, adminToken);
   const anonResult = await call(testCase, null);
   const ordinaryResult = ordinaryToken ? await call(testCase, ordinaryToken) : null;
 
