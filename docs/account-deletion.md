@@ -1,9 +1,11 @@
 # Account deletion and the append-only administrator audit log
 
 **Status:** fixed at the schema level in `supabase/migrations/20261110000200_audit_log_account_deletion.sql`,
-verified on disposable local accounts (27/27 checks), and **not yet applied to the hosted
-database**. The two hosted fixture accounts referenced by the audit log can only be deleted
-after that migration is approved and applied.
+verified on disposable local accounts (27/27 checks), and **applied to the hosted database on
+10 Nov 2026**. Hosted verification: a disposable account referenced by a real audit row was
+deleted, and the two retained `pbj.*.mutation.*@example.com` fixtures were then deleted through
+the same cascade (9→7 accounts) with both audit rows preserved, their evidence intact and every
+reference field redacted. See `docs/security-verification.md`.
 
 ## The blocker
 

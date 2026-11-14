@@ -150,8 +150,12 @@ every table count with the source before declaring success.
    npx supabase migration repair --status applied 20261110000100 20261110000200
    ```
 4. Verify with the commands in section 7.
-5. Optional, separate approval: delete the two disposable fixture accounts through the GoTrue
-   admin API and confirm two redacted audit rows plus two `account.deleted` tombstones.
+5. **Done 10 Nov 2026, after separate approval:** the two disposable fixture accounts
+   (`pbj.admin.mutation.mwb6fw44@example.com`, `pbj.mutation.mwb6fw44@example.com`) were deleted
+   through the GoTrue admin API. Both audit rows were preserved with their evidence intact and
+   every reference field redacted, and two `account.deleted` tombstones were written; accounts
+   went from 9 to 7 and no residual reference or administrator row remains. The two real test
+   accounts were untouched.
 
 `$PBJ_DB_URL` is the session-pooler URL for this project. `SUPABASE_DB_URL` is **not** set in
 `.env`; only `SUPABASE_DB_PASSWORD` is present, and the audit script builds the pooler

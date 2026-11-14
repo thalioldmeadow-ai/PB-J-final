@@ -1,0 +1,102 @@
+# Permanent administrator provisioning
+
+**Status:** the process and tooling are ready; **no standing administrator exists** —
+`admin_users` has 0 rows. Hosted promotion needs the operator to name the account and approve
+the write. `AI_ADMIN_TOKEN` remains configured and is not removed by this work.
+
+## How administrator authorisation works
+
+Every route under `/api/ai/admin` passes through `requireAdmin` (`server/security/adminAuth.ts`):
+
+1. It reads a bearer token (`Authorization: Bearer …`; the legacy `x-admin-token` header is
+   still accepted for the dashboard).
+2. **Break-glass first.** If `AI_ADMIN_TOKEN` is configured and the digest matches in constant
+   time, the request is accepted as a `break_glass` actor. The audit actor is a 16-hex SHA-256
+   fingerprint — the token itself is never stored, logged or returned.
+3. **Otherwise a Supabase JWT.** The token is verified by calling
+   `GET /auth/v1/user` on the project, so signature and expiry are checked upstream rather
+   than by decoding unverified claims. The returned subject must be a UUID.
+4. **Then the trusted table.** `isSupabaseAdmin(userId)` queries `public.admin_users` with the
+   **service-role** key over PostgREST. A `user_metadata` flag, a role claim, a query parameter
+   or a browser-supplied value is never consulted.
+5. Failure is `401` (no/invalid credential) or `403 administrator_required` (valid user, not an
+   administrator). The admin router also sets `Cache-Control: no-store`.
+
+Every mutating route records an attempt row before changing anything and a result row after
+(`server/security/adminAudit.ts` → `record_admin_audit`, executable by `service_role` only). If
+audit storage is unavailable the mutation is refused rather than applied unrecorded.
+
+## Why ordinary users cannot grant themselves administrator
+
+- `admin_users` has RLS enabled with **no policies**, so no ordinary session can read or write it.
+- `authenticated` holds **no** INSERT/UPDATE/DELETE grant on `admin_users`; the attempt fails at
+  the privilege check (`42501`), before RLS.
+- There is no API route that inserts into `admin_users`. The only write path is the server's
+  service-role client, used by the provisioning script below.
+- `is_admin()` is `SECURITY DEFINER` and reads only the caller's own membership; it cannot be
+  used to add one.
+
+The hosted two-account probe re-checks all four properties on every run
+(`npm run accounts:rls`, "Accounts cannot grant or change admin membership").
+
+## Provisioning process (safest order)
+
+A permanent administrator must be a **person's own account**. The operator never creates the
+account, chooses a password, or handles a credential: an operator-generated password is a shared
+secret that has to be transmitted and rotated, and it breaks per-person attribution.
+
+1. **The person signs up and confirms their email** through the normal app flow, then signs in
+   once so the `on_auth_user_created` trigger creates their profile and Free wallet.
+2. **Review the account.** Confirm the exact address, that it is email-confirmed, and that a
+   profile exists. Do not promote an address you cannot tie to a person.
+3. **Dry run** (read-only, prints eligible accounts):
+   ```bash
+   npm run admin:provision
+   ```
+4. **Apply, after approval:**
+   ```bash
+   npm run admin:provision -- --apply --email <person>@<domain>
+   ```
+   It inserts exactly that user id into `public.admin_users` with the service role, is
+   idempotent, and verifies `isSupabaseAdmin()` is true. It never creates an account, never sets
+   a password and never prints a secret.
+5. **Verify the administrator path** with the server running:
+   ```bash
+   TEST_ADMIN_EMAIL=<person>@<domain> npx tsx scripts/verify-admin-access.ts
+   TEST_ADMIN_EMAIL=<person>@<domain> \
+     TEST_ACCOUNT_A_EMAIL=<ordinary>@<domain> \
+     npx tsx scripts/verify-admin-endpoints.ts
+   ```
+   The first covers the read-only dashboard endpoints. The second covers every read route plus
+   authorization on every mutating route: by default it sends only non-mutating payloads
+   (`/settings/test` dry run, `/test` with a bad provider); add `--mutations` to send
+   deliberately invalid bodies and require a 4xx rather than 401/403 — proof the route was
+   reached without changing data. Routes that audit before validating may record failed
+   attempts when `--mutations` is used.
+6. **Re-confirm ordinary users are denied:** `npm run accounts:rls` with the two ordinary test
+   addresses → all admin probes 403, `admin_users` writes `42501`.
+7. **Only then retire break-glass**, following `docs/security-verification.md`: remove
+   `AI_ADMIN_TOKEN` from the host's secret store, restart, confirm the old token is rejected
+   while the administrator still gets 200, then remove the operator-token UI in a later release.
+
+## Revocation
+
+```bash
+npm run admin:provision -- --revoke --email <person>@<domain>
+```
+
+Removes the `admin_users` row only; the account, profile, wallet and audit history stay. Verify
+`isSupabaseAdmin()` returns false afterwards. There is no automatic expiry — revocation is a
+manual, audited operational action.
+
+## Guarantees and limits
+
+- The service-role key stays server-side; the provision script prints a user id and email only.
+- `--apply`/`--revoke` are required for any write; the default is a read-only plan.
+- `@example.com` / `@example.test` addresses are refused unless `--allow-test-address` is passed,
+  so a disposable fixture cannot become the permanent administrator by accident.
+- Multiple administrators are allowed; there is no per-account or per-IP limit in the schema.
+- Break-glass remains a shared secret with no per-person attribution and no expiry until it is
+  retired. Until a standing administrator exists, it is the only working administrative path.
+- Administrator sessions are ordinary Supabase sessions; there is no separate admin MFA factor.
+  Enabling MFA for the administrator account is a dashboard/Auth setting and is recommended.

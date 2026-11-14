@@ -15,6 +15,8 @@ run against the hosted database or the running server.
 | `npx tsx scripts/verify-admin-mutations.ts` | Authorised adjustment + idempotency + invalid rejection + audit, on disposable accounts only. |
 | `npm run accounts:verify` | Registration and provisioning for a new Supabase account. |
 | `npm run accounts:deletion:test` | Disposable accounts: delete through the GoTrue cascade, audit rows preserved and redacted, cleanup complete (local replay only). |
+| `npm run admin:provision` | Dry run by default; promotes an existing confirmed account, refuses fixture addresses, prints no secrets. |
+| `npm run admin:endpoints` | Administrator read routes plus authorization on mutating routes; anonymous 401, ordinary user 403. |
 | `npm run supabase:test` / `npm run security:test` | Local migration replay and the RLS/admin suites. |
 
 `security:rls-catalog` uses `SUPABASE_DB_URL` when present. If it is absent it tries the
@@ -63,6 +65,16 @@ policy violation), and no service-role token in served bundles.
 | Ordinary users while an admin exists | PASS | 403 `administrator_required` on admin endpoints; credit adjustment refused. |
 | Cleanup | PASS | Temporary admin deleted; `admin_users` back to 0 rows. |
 
+### Permanent administrator (prepared, awaiting approval)
+
+`admin_users` is still empty, so there is no standing administrator and the dashboard is
+unusable at rest. The promotion tooling is ready: `npm run admin:provision` promotes an
+existing email-confirmed account (no account or password creation, idempotent, refuses
+`@example.com` addresses unless explicitly allowed), and `npm run admin:endpoints` covers every
+read route plus authorization on every mutating route. Neither has been run against the hosted
+administrator path because no administrator has been approved. Process and guarantees:
+`docs/administrator-provisioning.md`.
+
 ## Administrator mutation (disposable data)
 
 `scripts/verify-admin-mutations.ts` creates (or reuses) a disposable administrator and a
@@ -98,6 +110,8 @@ DELETE, or store those references without a cascading FK and anonymise them expl
 | `supabase/rollback/20261110000100_…down.sql` | Restores those three privileges to `authenticated` only; `anon` stays at none. |
 | `20261110000200_audit_log_account_deletion.sql` | **Applied 10 Nov 2026.** Narrows the append-only rule to a one-way redaction of account references and adds a `BEFORE DELETE` trigger on `profiles` that redacts them and records an `account.deleted` system row. |
 | `supabase/rollback/20261110000200_…down.sql` | Drops the trigger and function and restores the absolute append-only rule. Redactions already performed are not reversible. |
+| `20261110000300_revoke_maintain.sql` | **Prepared, NOT applied.** Revokes PostgreSQL 17's MAINTAIN from `authenticated` and `anon` on public tables and from the `postgres` default ACL. |
+| `supabase/rollback/20261110000300_…down.sql` | Restores MAINTAIN for `authenticated` on existing tables and for both roles in the `postgres` default ACL; `anon` table grants stay at none. |
 
 Local replay (`npm run supabase:test`, `npm run security:test`) passes with the migration in
 the set. It was applied to the hosted project on 10 November 2026 with:
@@ -156,7 +170,19 @@ successfully, its profile/wallet disappeared, the audit row survived with refere
 and an `account.deleted` tombstone was written. The two `pbj.*.mutation.*` fixture accounts
 remain because deleting real hosted accounts needs separate approval. See
 `docs/account-deletion.md`.
-- The break-glass credential is still configured (see plan above).
+- **`MAINTAIN` is still granted to `authenticated` (18 tables) and to `anon` in the `postgres`
+  default ACL.** Migration 12 (`20261110000300_revoke_maintain.sql`) revokes it and is prepared
+  but not applied. The `supabase_admin`   default ACL cannot be changed by `postgres` (it is not a member), so a table created by that role
+  would still inherit the platform grant. Rehearsed 10 Nov 2026 on PostgreSQL 18.6 with a
+  simulated platform baseline: the revoke removes MAINTAIN for both roles from tables and the
+  default ACL while leaving every other privilege intact, and the down file restores both and is
+  repeatable (16/16 checks). The generic `scripts/rehearse-migration-rollback.sh` cannot prove a
+  grant-only migration — its fingerprint excludes ACLs — so it reports
+  `schema_changed_by_migration = no` for migration 12; that is a harness limitation, not a
+  migration failure. Hosted `public` has 20 tables and no views, so `ALL TABLES IN SCHEMA` is
+  safe there, and 2 of those 20 tables already lack MAINTAIN for `authenticated`.
+- The break-glass credential is still configured (see plan above), and no standing
+  administrator exists; promotion awaits the operator's account choice and approval.
 - No administrator exists at rest; the admin dashboard is unusable until one is provisioned.
 - Admin mutation coverage is one adjustment plus refusals; settings, spending and
   reconciliation mutations are not exercised.

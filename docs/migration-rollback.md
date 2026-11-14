@@ -171,3 +171,23 @@ a generic "drop everything the migration created" script is unsafe once data dep
   schema and functions, not platform internals.
 - The app boot check is a real server start and an HTTP 200 on `/`. It does not exercise
   Supabase HTTP calls, because the rehearsal cluster is not exposed through PostgREST.
+
+## Migration 12 — `20261110000300_revoke_maintain.sql` (prepared, not applied)
+
+Revokes PostgreSQL 17's `MAINTAIN` from `authenticated` and `anon` on every public table and from
+the `postgres` default ACL. Its down file grants `MAINTAIN` back to `authenticated` on the
+existing tables and restores both roles in the default ACL (`anon` still holds no table grant).
+
+Rehearsed 10 November 2026 on PostgreSQL 18.6 (PGlite) with a simulated platform baseline —
+`MAINTAIN` granted to `authenticated` on a table, both roles in the default ACL, plus a view and a
+materialized view to prove `ALL TABLES IN SCHEMA` does not choke on them. 16/16 checks: the
+migration removes `MAINTAIN` for both roles and from the default ACL while leaving `SELECT` and
+`INSERT` untouched; rows are unchanged; the down file restores both, the other privileges and the
+rows; running the down file twice is safe.
+
+`scripts/rehearse-migration-rollback.sh` cannot prove this migration: its fingerprint covers
+tables, columns, functions, policies, triggers, constraints, indexes and sequences — **not ACLs**
+— so a grant-only change yields an identical fingerprint and the harness reports
+`schema_changed_by_migration = no`. That is a harness limitation, recorded here; the privilege
+rehearsal above is the evidence for migration 12. Extending the fingerprint to include
+`relacl`/`pg_default_acl` would make the harness able to prove privilege migrations.

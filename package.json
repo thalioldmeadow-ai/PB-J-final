@@ -34,6 +34,8 @@
     "accounts:verify": "tsx scripts/verify-account-provisioning.ts",
     "accounts:rls": "tsx scripts/verify-two-account-rls.ts",
     "accounts:deletion:test": "tsx tests/account-deletion.test.ts",
+    "admin:provision": "tsx scripts/provision-administrator.ts",
+    "admin:endpoints": "tsx scripts/verify-admin-endpoints.ts",
     "security:rls-catalog": "tsx scripts/verify-rls-catalog.ts",
     "supabase:migrate-credits": "tsx scripts/migrate-legacy-credits.ts",
     "supabase:test": "tsx tests/supabase-foundation.test.ts",

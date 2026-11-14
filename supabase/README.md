@@ -24,6 +24,7 @@ Apply in filename order:
 9. `migrations/20261104000500_phase6_credit_management.sql`
 10. `migrations/20261110000100_revoke_unnecessary_privileges.sql` — **applied 10 Nov 2026**
 11. `migrations/20261110000200_audit_log_account_deletion.sql` — **applied 10 Nov 2026**
+12. `migrations/20261110000300_revoke_maintain.sql` — **prepared, not applied**
 
 With the Supabase CLI linked to a project (the CLI may prompt for the database password):
 
@@ -58,6 +59,12 @@ performs it (plus writes an `account.deleted` system row) for every deletion pat
 evidence columns and mutation denial are preserved. **Applied 10 November 2026**; hosted
 account deletion was verified with a disposable account. The execution record is in
 `docs/migration-10-deployment.md`, and the design is in `docs/account-deletion.md`.
+
+Migration 12 revokes PostgreSQL 17's `MAINTAIN` privilege from `authenticated` and `anon` on
+public tables and from the `postgres` default ACL. It is prepared with a rollback at
+`rollback/20261110000300_revoke_maintain.down.sql` and is **not applied**. `postgres` cannot
+alter `supabase_admin`'s default ACL (not a member), so that platform grant is documented rather
+than changed. Findings: `docs/security-verification.md`.
 
 ## Rollback
 
