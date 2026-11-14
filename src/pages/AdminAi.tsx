@@ -38,7 +38,6 @@ import {
   AdminUserUsage,
   aud,
   compact,
-  clearAdminToken,
   loadAdminCredits,
   loadAdminManagedCredits,
   loadAdminManagedCreditUser,
@@ -49,13 +48,11 @@ import {
   loadAdminSupabaseOverview,
   loadAdminUserUsage,
   ratio,
-  readAdminToken,
   reviewAdminActivityAlert,
   saveAdminCredits,
   saveAdminManagedCreditSettings,
   saveAdminSettings,
   saveAdminSpending,
-  saveAdminToken,
   setAdminEmergency,
   restoreAdminSettings,
   setAdminCreditPlan,
@@ -214,10 +211,9 @@ const AnalyticsBreakdown: React.FC<{
 };
 
 const AdminAi: React.FC = () => {
-  const [token, setToken] = useState(readAdminToken());
-  const [tokenInput, setTokenInput] = useState('');
+  const [token, setToken] = useState('');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
-  const [loading, setLoading] = useState(Boolean(readAdminToken()));
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -614,7 +610,6 @@ const AdminAi: React.FC = () => {
           loadAdminOverview(useToken.trim()),
           loadAdminCredits(useToken.trim()),
         ]);
-        saveAdminToken(useToken.trim());
         setToken(useToken.trim());
         setOverview(data);
         setCredits(creditData);
@@ -627,7 +622,6 @@ const AdminAi: React.FC = () => {
           setSetupNeeded(true);
           setError(null);
         } else if (adminError?.status === 401) {
-          clearAdminToken();
           setToken('');
           setError(adminError.message);
         } else {
@@ -1087,11 +1081,6 @@ const AdminAi: React.FC = () => {
     }
   };
 
-  const unlock = (event: React.FormEvent) => {
-    event.preventDefault();
-    if (tokenInput.trim()) void load(tokenInput);
-  };
-
   // The gate comes before any dashboard content: without a server-verified
   // token there is nothing to show and nothing to call.
   if (!overview) {
@@ -1107,48 +1096,25 @@ const AdminAi: React.FC = () => {
           </div>
         </div>
 
-        <form onSubmit={unlock} className="p-4 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+        <div className="p-4 rounded-2xl bg-card border border-border shadow-sm space-y-3">
           <h2 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
             Administrator access
           </h2>
           <p className="text-[11px] text-muted-foreground leading-relaxed">
-            This area is protected on the server. Use a Supabase administrator access token, or the
-            temporary AI_ADMIN_TOKEN break-glass token. It is checked on every request and stays in
-            this tab only. It is not your account password.
+            Administrator access is granted only by a Supabase sign-in whose account is listed in
+            the server-side admin_users table. There is no operator token any more: the shared
+            break-glass credential was retired on 14 November 2026.
           </p>
-          <input
-            type="password"
-            value={tokenInput}
-            onChange={(event) => setTokenInput(event.target.value)}
-            aria-label="Administrator access token"
-            autoComplete="off"
-            placeholder="Paste the access token"
-            className="w-full px-3 py-2.5 rounded-xl bg-background border border-border text-sm"
-          />
-          <button
-            type="submit"
-            disabled={!tokenInput.trim() || loading}
-            className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground text-[10px] font-black uppercase tracking-widest disabled:opacity-40"
-          >
-            {loading ? 'Checking...' : 'Unlock dashboard'}
-          </button>
+          <p className="text-[11px] text-muted-foreground leading-relaxed">
+            This build has no browser-side Supabase session, so the dashboard cannot authenticate
+            from the page. Use the admin API with a Supabase access token
+            (npm run admin:endpoints) until administrator sign-in ships.
+          </p>
+          <p className="text-[10px] text-muted-foreground">
+            {loading ? 'Checking your session...' : 'Not signed in with a Supabase administrator account.'}
+          </p>
           {error && <p className="text-[10px] leading-relaxed text-rose-600">{error}</p>}
-          {setupNeeded && (
-            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1">
-              <p className="text-[10px] font-black uppercase tracking-widest text-amber-800">
-                One setup step
-              </p>
-              <p className="text-[10px] leading-relaxed text-amber-900">
-                Add this Supabase user to public.admin_users, or set AI_ADMIN_TOKEN for temporary
-                break-glass access, then restart. For example:
-                <code className="block mt-1 px-2 py-1 rounded bg-amber-100 font-mono text-[10px] break-all">
-                  AI_ADMIN_TOKEN=$(openssl rand -hex 24)
-                </code>
-                The token is never stored in the app and never sent to browsers.
-              </p>
-            </div>
-          )}
-        </form>
+        </div>
 
         <Link to="/settings" className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
           Back to Settings
@@ -1190,7 +1156,6 @@ const AdminAi: React.FC = () => {
         </button>
         <button
           onClick={() => {
-            clearAdminToken();
             setToken('');
             setOverview(null);
           }}

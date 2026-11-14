@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * Phase 6.4 administrator credit-management tests.
  *
@@ -32,10 +33,9 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 const projectRoot = process.cwd();
 const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "serene-credit-admin-"));
 process.chdir(workdir);
-process.env.AI_ADMIN_TOKEN = "phase64-admin-token-123456";
+const ADMIN_TOKEN = installAdminAuthStub("phase64-admin-token-123456");
 process.env.SUPABASE_URL = "https://phase64-test.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "phase64-service-role-key";
-delete process.env.SUPABASE_ANON_KEY;
 
 const db = new PGlite();
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> =>
@@ -498,7 +498,7 @@ try {
 
     rpcCalls.length = 0;
     http = await call("/credits/supabase?search=Alice&limit=10&offset=5", {
-      headers: bearer("phase64-admin-token-123456"),
+      headers: bearer(ADMIN_TOKEN),
     });
     check("credit management returns the normalized overview", http.status === 200 && http.body?.users?.[0]?.balance === 95, http.body);
     check(
@@ -512,7 +512,7 @@ try {
 
     rpcCalls.length = 0;
     http = await call(`/credits/supabase/users/${alice}`, {
-      headers: bearer("phase64-admin-token-123456"),
+      headers: bearer(ADMIN_TOKEN),
     });
     check(
       "user credit detail is returned with its transaction history",
@@ -522,14 +522,14 @@ try {
     check("user detail forwards the normalized UUID", rpcCalls[0]?.body?.p_user_id === alice, rpcCalls[0]);
 
     http = await call("/credits/supabase/users/not-a-uuid", {
-      headers: bearer("phase64-admin-token-123456"),
+      headers: bearer(ADMIN_TOKEN),
     });
     check("an invalid credit user is rejected before the RPC", http.status === 400 && http.body?.code === "bad_user_id", http.body);
 
     rpcCalls.length = 0;
     http = await call("/credits/supabase/settings", {
       method: "POST",
-      headers: jsonHeaders("phase64-admin-token-123456"),
+      headers: jsonHeaders(ADMIN_TOKEN),
       body: JSON.stringify({
         actions: { simple_message: 2 },
         plans: { free: { creditsPerPeriod: 120, periodDays: 2 } },
@@ -549,7 +549,7 @@ try {
 
     http = await call("/credits/supabase/settings", {
       method: "POST",
-      headers: jsonHeaders("phase64-admin-token-123456"),
+      headers: jsonHeaders(ADMIN_TOKEN),
       body: JSON.stringify({}),
     });
     check("an empty settings change is rejected", http.status === 400 && http.body?.code === "no_credit_changes", http.body);
@@ -558,7 +558,7 @@ try {
     const adjustmentRequest = "test-adjustment-request-1";
     http = await call("/credits/supabase/adjustments", {
       method: "POST",
-      headers: jsonHeaders("phase64-admin-token-123456"),
+      headers: jsonHeaders(ADMIN_TOKEN),
       body: JSON.stringify({
         userId: alice,
         delta: -5,
@@ -582,20 +582,20 @@ try {
     failMessage = "adjustment_would_make_balance_negative";
     http = await call("/credits/supabase/adjustments", {
       method: "POST",
-      headers: jsonHeaders("phase64-admin-token-123456"),
+      headers: jsonHeaders(ADMIN_TOKEN),
       body: JSON.stringify({ userId: alice, delta: -500, reason: "Too much", requestId: requestId() }),
     });
     check("a negative-balance rejection is mapped to 400", http.status === 400 && http.body?.code === "adjustment_would_make_balance_negative", http.body);
 
     failRpc = "admin_credit_management";
     failMessage = "function unavailable";
-    http = await call("/credits/supabase", { headers: bearer("phase64-admin-token-123456") });
+    http = await call("/credits/supabase", { headers: bearer(ADMIN_TOKEN) });
     check("an unavailable credit RPC returns 503", http.status === 503 && http.body?.code === "credit_management_unavailable", http.body);
 
     failRpc = "admin_credit_settings_update";
     http = await call("/credits/supabase/settings", {
       method: "POST",
-      headers: jsonHeaders("phase64-admin-token-123456"),
+      headers: jsonHeaders(ADMIN_TOKEN),
       body: JSON.stringify({ actions: { simple_message: 4 } }),
     });
     check("an unavailable settings RPC returns 503", http.status === 503 && http.body?.code === "credit_management_unavailable", http.body);

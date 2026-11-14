@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * Phase 6.2 tests for the Supabase-backed admin overview.
  *
@@ -33,10 +34,9 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 const projectRoot = process.cwd();
 const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "serene-admin-supabase-"));
 process.chdir(workdir);
-process.env.AI_ADMIN_TOKEN = "phase6-admin-token-123456";
+const ADMIN_TOKEN = installAdminAuthStub("phase6-admin-token-123456");
 process.env.SUPABASE_URL = "https://abcdefghijklmnopqrst.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
-delete process.env.SUPABASE_ANON_KEY;
 
 const db = new PGlite();
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> =>
@@ -203,7 +203,7 @@ try {
   check("Supabase overview requires an administrator", http.status === 401, http.status);
 
   http = await call("/overview/supabase", {
-    headers: { Authorization: "Bearer phase6-admin-token-123456" },
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
   });
   check("Supabase overview returns aggregate data", http.status === 200 && http.body?.source === "supabase", http.body);
   check("Supabase overview calls the aggregate RPC", rpcUrl.endsWith("/rest/v1/rpc/admin_supabase_overview"), rpcUrl);
@@ -213,7 +213,7 @@ try {
 
   rpcMode = "error";
   http = await call("/overview/supabase", {
-    headers: { Authorization: "Bearer phase6-admin-token-123456" },
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
   });
   check("Supabase overview reports an upstream failure", http.status === 503 && http.body?.code === "supabase_overview_unavailable", http.body);
 } catch (error) {

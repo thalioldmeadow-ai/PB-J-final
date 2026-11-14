@@ -126,7 +126,14 @@ Nothing in the app depends on these privileges: end users never create foreign k
 triggers, and PostgREST exposes no TRUNCATE. Re-run `security:rls-catalog` afterwards; the
 "Authenticated role holds no TRUNCATE privilege" check must flip to PASS.
 
-## Break-glass credential (`AI_ADMIN_TOKEN`)
+## Break-glass credential (`AI_ADMIN_TOKEN`) — retired 14 Nov 2026
+
+**Retired.** The variable was removed from `.env`, `.env.example`, `server/ai/overrides.ts`,
+`server/security/adminAuth.ts` and the dashboard UI; the `x-admin-token` header and the
+`sessionStorage` token plumbing are gone. Hosted verification after removal: the old token returns
+`401 invalid_admin_credentials` as a bearer and is ignored as a header, anonymous is `401`, the
+ordinary Outlook account is `403 administrator_required`, and the Gmail administrator still gets
+`200`. The sections below are the historical record of why the credential existed.
 
 **Where it is used**
 
@@ -143,7 +150,7 @@ embedded in a bundle; constant-time comparison; not logged; audit stores a finge
 **Weaknesses:** a single long-lived shared secret with full admin authority, no expiry, no
 per-person attribution, and no rotation history.
 
-**Retirement plan (not executed)**
+**Retirement plan (completed 14 Nov 2026)**
 
 1. **Done 14 Nov 2026:** the permanent administrator was provisioned with
    `npm run admin:provision -- --apply --email thalioldmeadow@gmail.com` and signs in normally.
@@ -157,8 +164,8 @@ per-person attribution, and no rotation history.
 6. Keep a documented emergency procedure: temporarily re-set the variable, use it, remove
    it again, and review `admin_audit_log` for `break_glass:` actors.
 
-Steps 1–2 now pass, but the token is **retained at the operator's instruction**. Removing it is
-step 3 and needs a separate approval.
+Steps 1–6 are complete: the token was removed on 14 Nov 2026 after the administrator path passed
+all 19 admin routes, and the old credential is rejected.
 
 ## Outstanding findings and limits
 

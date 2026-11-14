@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * Dedicated AI system audit.
  *
@@ -53,7 +54,7 @@ process.env.AI_TOKENS_PER_DAY = "100000000";
 process.env.AI_TOKENS_PER_DAY_PER_USER = "100000000";
 process.env.AI_COST_PER_MONTH_USD = "1000";
 process.env.AI_COST_PER_MONTH_PER_USER_USD = "1000";
-process.env.AI_ADMIN_TOKEN = "audit-admin-token-123456";
+const ADMIN_TOKEN = installAdminAuthStub("audit-admin-token-123456");
 process.env.REVENUECAT_ENVIRONMENT = "SANDBOX";
 process.env.REVENUECAT_LIVE_PAYMENTS = "false";
 process.env.REVENUECAT_PLUS_ENTITLEMENT = "plus";
@@ -69,7 +70,6 @@ delete process.env.AI_DEFAULT_MODEL;
 delete process.env.AI_BACKUP_MODEL;
 delete process.env.AI_ENABLED;
 
-const ADMIN_TOKEN = "audit-admin-token-123456";
 const RC_API_BASE = "https://api.revenuecat.test/v1";
 const userA = "a1".repeat(20);
 const tokenA = "1".repeat(64);
@@ -1020,7 +1020,6 @@ try {
   console.error("SUITE FAILED:", error);
 } finally {
   await new Promise<void>((resolve) => listener.close(() => resolve()));
-  delete process.env.AI_ADMIN_TOKEN;
   console.log("");
   if (fail === 0) {
     console.log(`PASS ${pass} / ${pass + fail}`);

@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * Identity and wallet-binding tests.
  *
@@ -46,7 +47,7 @@ process.env.AI_TOKENS_PER_DAY = "100000000";
 process.env.AI_TOKENS_PER_DAY_PER_USER = "100000000";
 process.env.AI_COST_PER_MONTH_USD = "1000";
 process.env.AI_COST_PER_MONTH_PER_USER_USD = "1000";
-process.env.AI_ADMIN_TOKEN = "auth-admin-token-123456";
+const ADMIN_TOKEN = installAdminAuthStub("auth-admin-token-123456");
 delete process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_ENABLED;
 delete process.env.HUGGINGFACE_API_KEY;
@@ -222,7 +223,7 @@ try {
   response = await call(`${base}/api/ai/admin/overview`, { headers: authed(adaCookie) });
   check("a user session cannot open the admin dashboard", response.status === 401, response.status);
   response = await call(`${base}/api/ai/admin/overview`, {
-    headers: { Authorization: "Bearer auth-admin-token-123456" },
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
   });
   check("the separate admin token still works", response.status === 200 && Boolean(response.body?.usage), response.status);
 

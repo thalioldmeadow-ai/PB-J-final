@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * Phase 6.3 tests for AI usage and spending analytics.
  *
@@ -33,10 +34,9 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 const projectRoot = process.cwd();
 const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "serene-analytics-"));
 process.chdir(workdir);
-process.env.AI_ADMIN_TOKEN = "phase63-admin-token-123456";
+const ADMIN_TOKEN = installAdminAuthStub("phase63-admin-token-123456");
 process.env.SUPABASE_URL = "https://abcdefghijklmnopqrst.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
-delete process.env.SUPABASE_ANON_KEY;
 
 const db = new PGlite();
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> =>
@@ -414,7 +414,7 @@ try {
 
   rpcBody = null;
   http = await call("/analytics?preset=last7&provider=openai&model=gpt-a&action=complex_task&search=Alice&limit=10&offset=5", {
-    headers: { Authorization: "Bearer phase63-admin-token-123456" },
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
   });
   check("analytics returns normalized data", http.status === 200 && http.body?.summary?.totalRequests === 4, http.body);
   check("analytics keeps cancelled unavailable", http.body?.summary?.cancelledRequests === null && http.body?.summary?.cancelledAvailable === false, http.body?.summary);
@@ -425,18 +425,18 @@ try {
   check("analytics response has no account identifiers", !/@|user_id|email/i.test(JSON.stringify(http.body)), http.body);
 
   http = await call("/analytics?preset=not-a-preset", {
-    headers: { Authorization: "Bearer phase63-admin-token-123456" },
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
   });
   check("analytics rejects an invalid preset", http.status === 400 && http.body?.code === "bad_analytics_preset", http.body);
 
   http = await call("/analytics?preset=custom", {
-    headers: { Authorization: "Bearer phase63-admin-token-123456" },
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
   });
   check("analytics rejects a missing custom range", http.status === 400 && http.body?.code === "bad_custom_date", http.body);
 
   rpcMode = "error";
   http = await call("/analytics?preset=last7", {
-    headers: { Authorization: "Bearer phase63-admin-token-123456" },
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
   });
   check("analytics reports an unavailable RPC", http.status === 503 && http.body?.code === "analytics_unavailable", http.body);
 } catch (error) {

@@ -7,7 +7,6 @@
  * ever read by the server.
  */
 
-import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import type { AiLimits, ProviderId } from "./config";
@@ -367,14 +366,3 @@ export const setUserAiDisabled = (userId: string, disabled: boolean): AiOverride
   return saveOverrides({ ...current, disabledUsers: [...users] }, false);
 };
 
-/** The admin credential is a server-only environment value, never sent to the browser. */
-export const adminConfigured = (): boolean => Boolean(process.env.AI_ADMIN_TOKEN?.trim());
-
-export const adminTokenMatches = (candidate: string | undefined): boolean => {
-  const expected = process.env.AI_ADMIN_TOKEN?.trim() || "";
-  if (!expected || !candidate) return false;
-  // Hash both first so the comparison is fixed length and constant time.
-  const a = crypto.createHash("sha256").update(expected).digest();
-  const b = crypto.createHash("sha256").update(candidate).digest();
-  return crypto.timingSafeEqual(a, b);
-};

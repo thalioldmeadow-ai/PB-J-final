@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * Phase 6.7 user activity and security monitoring checks.
  *
@@ -30,10 +31,7 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "serene-monitoring-"));
 process.chdir(workdir);
 process.env.NODE_ENV = "test";
-process.env.AI_ADMIN_TOKEN = "monitoring-admin-token-123456";
-delete process.env.SUPABASE_URL;
-delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-delete process.env.SUPABASE_ANON_KEY;
+const ADMIN_TOKEN = installAdminAuthStub("monitoring-admin-token-123456");
 
 const usage = await import("../server/ai/usage");
 const credits = await import("../server/ai/credits");
@@ -79,7 +77,7 @@ app.use("/api/ai/admin", express.json({ limit: "32kb" }), admin.default);
 const listener = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => listener.once("listening", () => resolve()));
 const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}/api/ai/admin`;
-const bearer = { Authorization: "Bearer monitoring-admin-token-123456" };
+const bearer = { Authorization: `Bearer ${ADMIN_TOKEN}` };
 
 const call = async (route: string, body?: unknown) => {
   const response = await fetch(`${base}${route}`, {

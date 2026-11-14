@@ -1,3 +1,4 @@
+import { installAdminAuthStub, TEST_ADMIN_ID } from "./helpers/admin-auth-stub";
 /**
  * Phase 3 administrator-security tests.
  *
@@ -40,12 +41,8 @@ process.env.FREEBUFF_MODELS = "security-test-model";
 process.env.FREEBUFF_ENABLED = "true";
 delete process.env.OPENAI_API_KEY;
 delete process.env.HUGGINGFACE_API_KEY;
-delete process.env.SUPABASE_URL;
-delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-delete process.env.SUPABASE_ANON_KEY;
 
-const ADMIN_TOKEN = "security-admin-break-glass-token-123";
-process.env.AI_ADMIN_TOKEN = ADMIN_TOKEN;
+const ADMIN_TOKEN = installAdminAuthStub("security-admin-token-123");
 
 const admin = await import("../server/ai/admin");
 const audit = await import("../server/security/adminAudit");
@@ -105,7 +102,7 @@ try {
   check("the admin response is private", response.body?.usage !== undefined, response.body);
 
   response = await call("/overview", { headers: { "x-admin-token": ADMIN_TOKEN } });
-  check("the x-admin-token break-glass header is accepted", response.status === 200, response.status);
+  check("the retired x-admin-token header is rejected", response.status === 401, response.status);
 
   response = await call("/users/ai", {
     method: "POST",
@@ -144,8 +141,8 @@ try {
   check("the successful admin change is audited", Boolean(change), { local });
   check("a failed admin change is audited", Boolean(failedSettings), { local });
   check("the failed target-user change is audited", Boolean(failedPlan), { local });
-  check("the audit identifies the admin path without the token", change?.actorType === "break_glass"
-    && change.actorId.startsWith("break_glass:")
+  check("the audit identifies the Supabase administrator", change?.actorType === "admin_user"
+    && change.actorId === TEST_ADMIN_ID
     && !JSON.stringify(local).includes(ADMIN_TOKEN), change);
   check("the audit records the target and metadata", change?.targetUserId === "b".repeat(40)
     && change.metadata.enabled === false, change);
@@ -159,7 +156,6 @@ try {
 
   // --- mocked Supabase administrator path ---------------------------------
 
-  delete process.env.AI_ADMIN_TOKEN;
   process.env.SUPABASE_URL = "https://phase3-test.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key-value";
   process.env.SUPABASE_ANON_KEY = "test-anon-key-value";
@@ -233,7 +229,7 @@ try {
   check("query and header claims cannot promote a normal user", response.status === 403, response.status);
 
   response = await call("/overview", { headers: { "x-admin-token": "ordinary.jwt.token" } });
-  check("user_metadata cannot promote a normal user", response.status === 403, response.status);
+  check("a header token cannot authenticate", response.status === 401, response.status);
 
   response = await call("/overview", { headers: bearer("admin.jwt.token") });
   check("a trusted admin_users member can access admin", response.status === 200, response.status);
@@ -253,11 +249,8 @@ try {
   });
   check("a normal user cannot make an admin change", response.status === 403, response.status);
 
-  delete process.env.SUPABASE_URL;
-  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-  delete process.env.SUPABASE_ANON_KEY;
   response = await call("/overview");
-  check("admin is unavailable when no credential source is configured", response.status === 503, response.status);
+  check("an unauthenticated request is refused", response.status === 401, response.status);
 } catch (error) {
   fail += 1;
   console.error("SUITE FAILED:", error);

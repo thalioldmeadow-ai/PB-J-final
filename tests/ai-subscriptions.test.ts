@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * System tests for subscription tiers and backend entitlements.
  *
@@ -49,7 +50,7 @@ process.env.AI_TOKENS_PER_DAY = "100000000";
 process.env.AI_TOKENS_PER_DAY_PER_USER = "100000000";
 process.env.AI_COST_PER_MONTH_USD = "1000";
 process.env.AI_COST_PER_MONTH_PER_USER_USD = "1000";
-process.env.AI_ADMIN_TOKEN = "subscription-admin-token-123456";
+const ADMIN_TOKEN = installAdminAuthStub("subscription-admin-token-123456");
 delete process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_ENABLED;
 delete process.env.HUGGINGFACE_API_KEY;
@@ -114,7 +115,7 @@ const walletHeaders = (userId: string, _token?: string) => ({
 });
 
 const adminHeaders = {
-  Authorization: "Bearer subscription-admin-token-123456",
+  Authorization: `Bearer ${ADMIN_TOKEN}`,
   "Content-Type": "application/json",
 };
 
@@ -335,7 +336,6 @@ try {
   console.error("SUITE FAILED:", error);
 } finally {
   await new Promise<void>((resolve) => listener.close(() => resolve()));
-  delete process.env.AI_ADMIN_TOKEN;
   console.log("");
   if (fail === 0) {
     console.log(`PASS ${pass} / ${pass + fail}`);

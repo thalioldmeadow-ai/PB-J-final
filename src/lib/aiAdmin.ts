@@ -1,37 +1,10 @@
 /**
  * Browser side of the AI management dashboard.
  *
- * The administrator access token (a Supabase access token or the temporary
- * break-glass token) is typed by the operator, held in sessionStorage for this
- * tab only, and sent as a bearer header. It is never written to the account
- * vault, localStorage or a log, and the server never returns it.
+ * The administrator access token is a Supabase access token supplied by the
+ * caller and sent as a bearer header. It is never persisted in sessionStorage,
+ * localStorage, the account vault or a log, and the server never returns it.
  */
-
-const TOKEN_KEY = 'serene.admin.token.v1';
-
-export const readAdminToken = (): string => {
-  try {
-    return sessionStorage.getItem(TOKEN_KEY) || '';
-  } catch {
-    return '';
-  }
-};
-
-export const saveAdminToken = (token: string): void => {
-  try {
-    sessionStorage.setItem(TOKEN_KEY, token.trim());
-  } catch {
-    // A blocked sessionStorage only means the token must be typed each visit.
-  }
-};
-
-export const clearAdminToken = (): void => {
-  try {
-    sessionStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // Nothing to clear.
-  }
-};
 
 export class AdminRequestError extends Error {
   constructor(

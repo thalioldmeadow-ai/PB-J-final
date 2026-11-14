@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * System tests for server-authoritative AI credits.
  *
@@ -49,7 +50,7 @@ process.env.AI_TOKENS_PER_DAY = "100000000";
 process.env.AI_TOKENS_PER_DAY_PER_USER = "100000000";
 process.env.AI_COST_PER_MONTH_USD = "1000";
 process.env.AI_COST_PER_MONTH_PER_USER_USD = "1000";
-process.env.AI_ADMIN_TOKEN = "credits-admin-token-123456";
+const ADMIN_TOKEN = installAdminAuthStub("credits-admin-token-123456");
 delete process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_ENABLED;
 delete process.env.HUGGINGFACE_API_KEY;
@@ -128,7 +129,7 @@ const summary = async (userId: string, token: string) => {
 };
 
 const adminHeaders = {
-  Authorization: "Bearer credits-admin-token-123456",
+  Authorization: `Bearer ${ADMIN_TOKEN}`,
   "Content-Type": "application/json",
 };
 
@@ -363,7 +364,6 @@ try {
   console.error("SUITE FAILED:", error);
 } finally {
   await new Promise<void>((resolve) => listener.close(() => resolve()));
-  delete process.env.AI_ADMIN_TOKEN;
   console.log("");
   if (fail === 0) {
     console.log(`PASS ${pass} / ${pass + fail}`);

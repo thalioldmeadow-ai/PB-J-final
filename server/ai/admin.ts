@@ -1,10 +1,9 @@
 /**
  * Operator dashboard API.
  *
- * Every route here is gated by requireAdmin. A normal administrator signs in
- * with Supabase Auth and is checked against admin_users server-side. The
- * temporary AI_ADMIN_TOKEN break-glass credential remains available during the
- * migration, is compared in constant time, and is never echoed or logged.
+ * Every route here is gated by requireAdmin. The only accepted credential is a
+ * Supabase access token whose subject is listed in admin_users server-side; the
+ * shared break-glass token was retired and no operator token is read.
  * Responses contain configuration, counts and timings only: no prompts,
  * replies, note contents or account identifiers.
  */

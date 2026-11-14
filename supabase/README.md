@@ -201,8 +201,8 @@ on conflict (user_id) do nothing;
 ```
 
 Do this with the service role or Supabase SQL editor, never from the browser.
-`AI_ADMIN_TOKEN` is a temporary break-glass path; remove it once every operator has an
-`admin_users` row.
+Administrator access requires only the `admin_users` row: the shared `AI_ADMIN_TOKEN` break-glass
+credential was retired on 14 November 2026 and is no longer read by the server.
 
 ## Data protection
 

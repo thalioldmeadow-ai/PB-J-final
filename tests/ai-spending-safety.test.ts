@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * Phase 6.6 spending and safety checks.
  *
@@ -39,10 +40,7 @@ process.env.AI_STREAMING = "false";
 process.env.AI_DAILY_LIMIT_AUD = "5";
 process.env.AI_MONTHLY_HARD_LIMIT_AUD = "10";
 process.env.AI_MONTHLY_BUDGET_AUD = "8";
-process.env.AI_ADMIN_TOKEN = "spending-admin-token-123456";
-delete process.env.SUPABASE_URL;
-delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-delete process.env.SUPABASE_ANON_KEY;
+const ADMIN_TOKEN = installAdminAuthStub("spending-admin-token-123456");
 
 const overrides = await import("../server/ai/overrides");
 const configModule = await import("../server/ai/config");
@@ -68,7 +66,7 @@ const listener = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => listener.once("listening", () => resolve()));
 const baseOrigin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
 const origin = `${baseOrigin}/api/ai/admin`;
-const bearer = { Authorization: "Bearer spending-admin-token-123456" };
+const bearer = { Authorization: `Bearer ${ADMIN_TOKEN}` };
 
 const call = async (route: string, body?: unknown, method = "POST") => {
   const response = await fetch(`${origin}${route}`, {

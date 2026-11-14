@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * System tests for the AI operator dashboard.
  *
@@ -38,8 +39,6 @@ delete process.env.HUGGINGFACE_API_KEY;
 process.env.OPENAI_ENABLED = "false";
 delete process.env.AI_DEFAULT_MODEL;
 delete process.env.AI_BACKUP_MODEL;
-delete process.env.AI_ADMIN_TOKEN;
-
 const overrides = await import("../server/ai/overrides");
 const configModule = await import("../server/ai/config");
 const usage = await import("../server/ai/usage");
@@ -87,13 +86,7 @@ check("legacy USD formatter remains available", adminClient.money(12.5) === "$12
 
 // --- admin token ----------------------------------------------------------
 
-check("admin is off without a token", overrides.adminConfigured() === false);
-process.env.AI_ADMIN_TOKEN = "test-admin-token-123456";
-check("admin is on with a token", overrides.adminConfigured() === true);
-check("correct token matches", overrides.adminTokenMatches("test-admin-token-123456"));
-check("wrong token is rejected", overrides.adminTokenMatches("test-admin-token") === false);
-check("empty token is rejected", overrides.adminTokenMatches("") === false);
-check("undefined token is rejected", overrides.adminTokenMatches(undefined) === false);
+const ADMIN_TOKEN = installAdminAuthStub("test-admin-token-123456");
 
 // --- persistence and config wiring ---------------------------------------
 
@@ -257,7 +250,7 @@ check("overview without a token is rejected", http.status === 401, http.status);
 http = await call("/overview", { headers: bearer("wrong-token") });
 check("overview with a wrong token is rejected", http.status === 401, http.status);
 
-http = await call("/overview", { headers: bearer("test-admin-token-123456") });
+http = await call("/overview", { headers: bearer(ADMIN_TOKEN) });
 check("overview with the right token is allowed", http.status === 200, http.status);
 check("the token is never echoed", !JSON.stringify(http.body).includes("test-admin-token-123456"));
 
@@ -270,14 +263,14 @@ check("a settings write without a token is rejected", http.status === 401, http.
 
 http = await call("/settings", {
   method: "POST",
-  headers: { ...bearer("test-admin-token-123456"), "Content-Type": "application/json" },
+  headers: { ...bearer(ADMIN_TOKEN), "Content-Type": "application/json" },
   body: JSON.stringify({ defaultModel: "freebuff:does-not-exist" }),
 });
 check("an unknown model is refused", http.status === 400 && http.body?.code === "unknown_model", http.body);
 
 http = await call("/settings", {
   method: "POST",
-  headers: { ...bearer("test-admin-token-123456"), "Content-Type": "application/json" },
+  headers: { ...bearer(ADMIN_TOKEN), "Content-Type": "application/json" },
   body: JSON.stringify({ providers: { openai: true } }),
 });
 check(
@@ -288,7 +281,7 @@ check(
 
 http = await call("/settings", {
   method: "POST",
-  headers: { ...bearer("test-admin-token-123456"), "Content-Type": "application/json" },
+  headers: { ...bearer(ADMIN_TOKEN), "Content-Type": "application/json" },
   body: JSON.stringify({ limits: { costPerDayUsd: 3 }, confirm: true, reason: "test limit change" }),
 });
 check("an authorised change is saved", http.status === 200 && http.body?.ok === true, http.status);
@@ -296,7 +289,7 @@ check("the saved change is in the response", http.body?.overview?.limits?.costPe
 
 http = await call("/settings", {
   method: "POST",
-  headers: { ...bearer("test-admin-token-123456"), "Content-Type": "application/json" },
+  headers: { ...bearer(ADMIN_TOKEN), "Content-Type": "application/json" },
   body: JSON.stringify({
     limits: { monthlyBudgetAud: 30, monthlyHardLimitAud: 40, dailyLimitAud: 3.5 },
     confirm: true,
@@ -309,13 +302,9 @@ check("saved AUD monthly hard limit is returned", http.body?.overview?.limits?.m
 check("saved AUD daily limit is returned", http.body?.overview?.limits?.dailyLimitAud === 3.5);
 check("saved budget payload is in AUD", http.body?.overview?.budget?.currency === "AUD");
 
-http = await call("/unknown", { headers: bearer("test-admin-token-123456") });
+http = await call("/unknown", { headers: bearer(ADMIN_TOKEN) });
 check("unknown admin routes return JSON 404", http.status === 404, http.status);
 
-delete process.env.AI_ADMIN_TOKEN;
-http = await call("/overview");
-check("without a server token the dashboard is unavailable", http.status === 503, http.status);
-process.env.AI_ADMIN_TOKEN = "test-admin-token-123456";
 
 await new Promise<void>((resolve) => listener.close(() => resolve()));
 

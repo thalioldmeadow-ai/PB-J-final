@@ -1,10 +1,8 @@
 /**
  * Positive administrator access probe.
  *
- * Two modes:
- *   1. TEST_ADMIN_EMAIL set  -> mint a real Supabase session for that user and
- *      test the admin_users authorization path end to end.
- *   2. otherwise             -> use the break-glass operator credential.
+ * Mints a real Supabase session for TEST_ADMIN_EMAIL and tests the admin_users
+ * authorization path end to end. There is no operator-token mode any more.
  *
  * Only READ-ONLY admin endpoints are called. No token or password is printed and
  * no role, permission or admin_users row is changed by this script.
@@ -24,13 +22,11 @@ try {
 
 const { createClient } = await import("@supabase/supabase-js");
 const { getSupabaseAdminClient } = await import("../server/supabaseClient");
-const { adminConfigured } = await import("../server/ai/overrides");
 
 const BASE = process.env.AUDIT_BASE_URL || "http://localhost:3000";
 const SUPABASE_URL = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
 const ANON_KEY = (process.env.SUPABASE_ANON_KEY || "").trim();
 const ADMIN_EMAIL = (process.env.TEST_ADMIN_EMAIL || "").trim().toLowerCase();
-const BREAK_GLASS = (process.env.AI_ADMIN_TOKEN || "").trim();
 
 const ENDPOINTS = [
   "/api/ai/admin/overview",
@@ -84,12 +80,8 @@ if (ADMIN_EMAIL) {
   console.log(`Administrator: ${ADMIN_EMAIL} (${principalId})`);
   console.log(`admin_users row present: ${adminRow ? "yes" : "no"}`);
 } else {
-  mode = "break-glass operator credential";
-  token = BREAK_GLASS;
-  if (!adminConfigured() || !token) {
-    console.log("BLOCKED: no TEST_ADMIN_EMAIL and no AI_ADMIN_TOKEN configured.");
-    process.exit(3);
-  }
+  console.log("BLOCKED: set TEST_ADMIN_EMAIL to the provisioned administrator address.");
+  process.exit(3);
 }
 
 console.log(`Authorization path: ${mode}`);

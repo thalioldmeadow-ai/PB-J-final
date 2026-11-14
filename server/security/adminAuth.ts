@@ -1,12 +1,10 @@
-import { createHash } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { adminConfigured, adminTokenMatches } from "../ai/overrides";
 
-export type AdminActorType = "admin_user" | "break_glass";
+export type AdminActorType = "admin_user";
 
 export interface AdminActor {
   type: AdminActorType;
-  /** Supabase auth user id for admin_user; a non-secret fingerprint for break_glass. */
+  /** Supabase auth user id. */
   actorId: string;
   /** Present only for a Supabase administrator. */
   userId?: string;
@@ -40,7 +38,7 @@ export function supabaseAdminConfigured(): boolean {
 }
 
 export function adminAccessConfigured(): boolean {
-  return adminConfigured() || supabaseAdminConfigured();
+  return supabaseAdminConfigured();
 }
 
 function supabaseBaseUrl(): string {
@@ -55,13 +53,9 @@ function supabaseApiKey(): string {
 
 function bearerToken(req: Request): string {
   const header = (req.get("authorization") ?? "").trim();
-  if (header) {
-    const match = /^Bearer\s+(.+)$/i.exec(header);
-    return match ? match[1].trim() : "";
-  }
-  // Kept for the existing token-only dashboard during migration. Query-string
-  // and body tokens are deliberately ignored.
-  return (req.get("x-admin-token") ?? "").trim();
+  if (!header) return "";
+  const match = /^Bearer\s+(.+)$/i.exec(header);
+  return match ? match[1].trim() : "";
 }
 
 async function fetchWithTimeout(
@@ -170,16 +164,6 @@ export async function isSupabaseAdmin(userId: string): Promise<boolean> {
   }
 }
 
-function breakGlassActor(token: string): AdminActor {
-  // Never persist the token itself. The fingerprint is only for correlating
-  // break-glass actions in the audit log.
-  const fingerprint = createHash("sha256").update(token).digest("hex").slice(0, 16);
-  return {
-    type: "break_glass",
-    actorId: `break_glass:${fingerprint}`,
-  };
-}
-
 export async function authenticateAdmin(req: Request): Promise<AdminActor> {
   if (!adminAccessConfigured()) {
     throw new AdminAuthError(503, "admin_not_configured");
@@ -190,12 +174,9 @@ export async function authenticateAdmin(req: Request): Promise<AdminActor> {
     throw new AdminAuthError(401, "admin_authentication_required");
   }
 
-  // Temporary break-glass path. It is server-only, audited, and must be
-  // retired once every administrator has a Supabase account in admin_users.
-  if (adminConfigured() && adminTokenMatches(token)) {
-    return breakGlassActor(token);
-  }
-
+  // The only accepted credential is a Supabase access token whose subject is
+  // present in admin_users. A shared operator token is deliberately not
+  // supported: it has no per-person attribution and no expiry.
   if (JWT_RE.test(token) && supabaseAdminConfigured()) {
     const user = await verifySupabaseAccessToken(token);
     if (!(await isSupabaseAdmin(user.id))) {

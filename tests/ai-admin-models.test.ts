@@ -1,3 +1,4 @@
+import { installAdminAuthStub } from "./helpers/admin-auth-stub";
 /**
  * Phase 6.5 model/provider management checks.
  *
@@ -34,10 +35,7 @@ delete process.env.HUGGINGFACE_API_KEY;
 process.env.OPENAI_ENABLED = "false";
 delete process.env.AI_DEFAULT_MODEL;
 delete process.env.AI_BACKUP_MODEL;
-delete process.env.AI_ADMIN_TOKEN;
-delete process.env.SUPABASE_URL;
-delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-process.env.AI_ADMIN_TOKEN = "test-admin-token-123456";
+const ADMIN_TOKEN = installAdminAuthStub("test-admin-token-123456");
 
 const overrides = await import("../server/ai/overrides");
 const configModule = await import("../server/ai/config");
@@ -96,7 +94,7 @@ app.use("/api/ai/admin", express.json({ limit: "32kb" }), admin.default);
 const listener = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => listener.once("listening", () => resolve()));
 const origin = `http://127.0.0.1:${(listener.address() as AddressInfo).port}/api/ai/admin`;
-const bearer = { Authorization: "Bearer test-admin-token-123456" };
+const bearer = { Authorization: `Bearer ${ADMIN_TOKEN}` };
 
 const call = async (route: string, body?: unknown) => {
   const response = await fetch(`${origin}${route}`, {
