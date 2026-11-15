@@ -137,6 +137,8 @@ export const Tag = icon(<><path d="M20 4h-7l-9 9 7 7 9-9z" />{dot(16, 8, 1.3)}</
 export const Target = icon(<><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" />{dot(12, 12, 1.4)}</>);
 export const Thermometer = icon(<><path d="M12 3a2 2 0 00-2 2v9a4 4 0 104 0V5a2 2 0 00-2-2z" /><path d="M12 9v7" /></>);
 export const Timer = icon(<><circle cx="12" cy="13" r="8" /><path d="M12 9v4l3 2M9 2h6M12 2v3" /></>);
+export const Download = icon(<><path d="M12 3v12M7 11l5 5 5-5" /><path d="M4 21h16" /></>);
+
 export const Trash2 = icon(<><path d="M4 7h16M9 7V3h6v4M6 7l1 14h10l1-14" /><path d="M10 11v6M14 11v6" /></>);
 export const TrendingUp = icon(<path d="M3 17l6-6 4 4 8-8M15 7h6v6" />);
 export const Type = icon(<path d="M4 6h16M12 6v14M9 20h6" />);

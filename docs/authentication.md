@@ -110,6 +110,40 @@ this device are still encrypted with the old journal password. The sign-in flow 
 that mismatch and asks for the previous journal password instead of replacing or deleting
 the vault. Resetting the account password cannot recover a forgotten journal password.
 
+## Account export, deletion and session revocation
+
+All three routes require the encrypted session cookie; a signed-out request gets `401`
+`auth_required`. They add no bearer token and accept no user id from the browser, so they
+can only act on the signed-in account. Settings → Account exposes them.
+
+**`GET /api/auth/export`** returns `pbj-account-export-v1` as a download attachment: the
+account identity, profile, wallet, subscription, credit requests, credit transactions, AI
+usage events, daily usage and every `vault_records` row. The journal is included only as the
+ciphertext the server stores — the export cannot decrypt it, and the endpoint never returns
+a password hash, salt, verifier, Supabase token, service-role key or another account's rows.
+The legacy store exports the account record without its `authHash`.
+
+**`POST /api/auth/sign-out-everywhere`** records a per-user revocation cutoff and calls
+Supabase logout with `scope=global`. Every session issued at or before the cutoff is rejected
+by `resolveSupabaseSession`, including the one that made the request, and the cookie is
+cleared. On the legacy path every stored session for the account is deleted.
+
+**`DELETE /api/auth/account`** requires the body `{ "confirm": "DELETE" }` (exact case, not
+a boolean). It deletes the Supabase user with the service role, which cascades to profile,
+wallet, subscription, credit requests, credit transactions, usage events, daily usage,
+reservations, vault records and billing aliases, and lets the audit trigger redact its
+references. The server also records a revocation cutoff and clears the cookie, so the dead
+session is rejected even if the browser kept a copy. The client then removes the local
+account record and that account's encrypted vault keys from this browser.
+
+**Administrator protection:** deletion returns `409 administrator_account_protected` when
+the account has an `admin_users` row. Administrators are removed through
+`scripts/admin-provision.ts` and the recovery procedure, never through this route, so a
+session takeover cannot delete the operator identity or its audit trail.
+
+The routes remain mounted in the legacy password mode used before Supabase activation, but
+the account record there holds no journal data.
+
 ## Existing local users
 
 Existing browser-local vaults are preserved. The local account id, salt, encrypted check

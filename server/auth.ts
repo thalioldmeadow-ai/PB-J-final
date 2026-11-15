@@ -26,6 +26,7 @@ import { promisify } from "util";
 import {
   SupabaseAuthError,
   clearSupabaseCookies,
+  deleteSupabaseAccount,
   hasSupabaseResetCookie,
   loginSupabaseUser,
   logoutSupabase,
@@ -35,10 +36,12 @@ import {
   resendSupabaseVerification,
   resetSupabasePassword,
   resolveSupabaseSession,
+  revokeAllSupabaseSessions,
   revokeSupabaseSession,
   setSupabaseResetCookie,
   setSupabaseSessionCookie,
   supabaseAuthConfigured,
+  supabaseAccountExport,
   supabaseCallbackUrl,
   supabaseSessionAccessToken,
   verifySupabaseTokenHash,
@@ -468,6 +471,47 @@ export const loginAccount = async (input: {
   return publicUser(account);
 };
 
+/** Removes every issued session for an account (used by "sign out everywhere"). */
+const deleteSessionsForUser = (userId: string): void => {
+  const store = readStore();
+  let changed = false;
+  for (const [key, session] of Object.entries(store.sessions)) {
+    if (session.userId !== userId) continue;
+    delete store.sessions[key];
+    changed = true;
+  }
+  if (changed) writeStore(store);
+};
+
+/** The legacy account record without its verifier, for a data export. */
+const legacyAccountExport = (userId: string): Record<string, unknown> | null => {
+  const account = readStore().accounts[userId];
+  if (!account) return null;
+  return {
+    format: "pbj-account-export-v1",
+    exportedAt: nowIso(),
+    account: {
+      id: account.id,
+      email: account.email,
+      name: account.name,
+      createdAt: account.createdAt,
+    },
+    journal: {
+      note: "The journal is encrypted in this browser and is never stored on the server, so it is not part of this export.",
+    },
+  };
+};
+
+const deleteAccountRecord = (userId: string): void => {
+  const store = readStore();
+  if (!store.accounts[userId]) return;
+  delete store.accounts[userId];
+  for (const [key, session] of Object.entries(store.sessions)) {
+    if (session.userId === userId) delete store.sessions[key];
+  }
+  writeStore(store);
+};
+
 export const renameAccount = (userId: string, name: string): AuthUser => {
   const store = readStore();
   const account = store.accounts[userId];
@@ -759,6 +803,67 @@ router.post("/logout", async (req: Request, res: Response) => {
   return res.json({ ok: true });
 });
 
+router.get("/export", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const user = authUser(req)!;
+    const payload = supabaseAuthConfigured()
+      ? await supabaseAccountExport(user)
+      : legacyAccountExport(user.id);
+    if (!payload) {
+      return res.status(404).json({ error: "Account not found.", code: "account_not_found" });
+    }
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="plan-believe-journal-account-${user.id.slice(0, 8)}.json"`,
+    );
+    return res.json(payload);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.post("/sign-out-everywhere", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const user = authUser(req)!;
+    if (supabaseAuthConfigured()) {
+      await revokeAllSupabaseSessions(user.id, supabaseSessionAccessToken(req));
+      clearSupabaseCookies(res);
+    } else {
+      deleteSessionsForUser(user.id);
+      res.setHeader("Set-Cookie", clearSessionCookie());
+    }
+    return res.json({ ok: true, message: "Every session for this account was signed out." });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.delete("/account", requireAuth, async (req: Request, res: Response) => {
+  try {
+    const user = authUser(req)!;
+    // Typed confirmation, not a boolean: an accidental or scripted call cannot
+    // delete an account by omitting a flag.
+    if (req.body?.confirm !== "DELETE") {
+      return res.status(400).json({
+        error: 'Type DELETE to confirm that this account should be removed.',
+        code: "confirmation_required",
+      });
+    }
+    if (supabaseAuthConfigured()) {
+      await deleteSupabaseAccount(user.id);
+      await revokeAllSupabaseSessions(user.id, supabaseSessionAccessToken(req));
+      clearSupabaseCookies(res);
+    } else {
+      deleteAccountRecord(user.id);
+      res.setHeader("Set-Cookie", clearSessionCookie());
+    }
+    return res.json({ ok: true, message: "Your account and its server-side data were deleted." });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
 router.get("/me", requireAuth, (req: Request, res: Response) => {
   res.json({ user: authUser(req) });
 });
@@ -780,7 +885,7 @@ router.patch("/me", requireAuth, async (req: Request, res: Response) => {
 });
 
 router.all("*", (_req: Request, res: Response) => {
-  res.setHeader("Allow", "GET, POST, PATCH");
+  res.setHeader("Allow", "GET, POST, PATCH, DELETE");
   res.status(404).json({ error: "Unknown account route.", code: "not_found" });
 });
 

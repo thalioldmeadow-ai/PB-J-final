@@ -22,11 +22,14 @@ import {
   serverAuthConfig,
   serverLogin,
   serverLoginLegacy,
+  serverDeleteAccount,
+  serverExportAccount,
   serverLogout,
   serverMe,
   serverRegister,
   serverRegisterLegacy,
   serverRename,
+  serverSignOutEverywhere,
 } from '../lib/serverAuth';
 
 interface PendingVault {
@@ -52,6 +55,9 @@ interface AuthContextType {
   signOut: () => Promise<void>;
   rename: (name: string) => void;
   removeAccount: () => Promise<void>;
+  exportData: () => Promise<string>;
+  signOutEverywhere: () => Promise<string>;
+  deleteAccountForever: () => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -280,6 +286,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setHasAccounts(listAccounts().length > 0);
   }, [user]);
 
+  const exportData = useCallback(async () => {
+    if (!user) throw new ServerAuthError('Sign in to export your account.', 'auth_required', 401);
+    return await serverExportAccount();
+  }, [user]);
+
+  const signOutEverywhere = useCallback(async () => {
+    const message = await serverSignOutEverywhere();
+    storage.lock();
+    clearSession();
+    setUser(null);
+    setPendingVault(null);
+    return message;
+  }, []);
+
+  const deleteAccountForever = useCallback(async () => {
+    if (!user) throw new ServerAuthError('Sign in to delete your account.', 'auth_required', 401);
+    // Delete on the server first. If that fails (for example an administrator
+    // account or an outage), the local vault is not touched.
+    const message = await serverDeleteAccount();
+    deleteLocalAccount(user.vaultId);
+    storage.lock();
+    clearSession();
+    setUser(null);
+    setHasAccounts(false);
+    setPendingVault(null);
+    return message;
+  }, [user]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -295,6 +329,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signOut,
         rename,
         removeAccount,
+        exportData,
+        signOutEverywhere,
+        deleteAccountForever,
       }}
     >
       {children}

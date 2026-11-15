@@ -960,3 +960,112 @@ export const hasSupabaseResetCookie = (req: Request): boolean =>
 export const clearSupabaseResetCookie = (res: ExpressResponse): void => {
   res.setHeader("Set-Cookie", serializeCookie(RESET_COOKIE, "", 0));
 };
+
+/**
+ * Everything the server holds for one account, as a JSON-serialisable object.
+ * The journal is included only as the ciphertext the server stores: it cannot
+ * read entries, and neither can this export.
+ */
+export const supabaseAccountExport = async (user: {
+  id: string;
+  email: string;
+  name: string;
+  createdAt: string;
+  emailVerified?: boolean;
+}): Promise<Record<string, unknown>> => {
+  const id = encodeURIComponent(user.id);
+  const [profiles, subscriptions, wallets, transactions, requests, usage, usageDaily, vault] =
+    await Promise.all([
+      select(`/rest/v1/profiles?id=eq.${id}&select=id,display_name,created_at,updated_at`),
+      select(
+        `/rest/v1/subscriptions?user_id=eq.${id}&select=plan,status,environment,purchased_at,expires_at,grace_period_ends_at,cancel_at_period_end,created_at,updated_at`,
+      ),
+      select(
+        `/rest/v1/wallets?user_id=eq.${id}&select=plan,balance,allocated,period_credits_used,period_start,period_end,subscription_status,updated_at`,
+      ),
+      select(
+        `/rest/v1/credit_transactions?user_id=eq.${id}&select=id,request_id,kind,credits_delta,balance_after,metadata,created_at&order=created_at.asc`,
+      ),
+      select(
+        `/rest/v1/credit_requests?user_id=eq.${id}&select=request_id,action,credits,status,created_at,completed_at&order=created_at.asc`,
+      ),
+      select(
+        `/rest/v1/ai_usage_events?user_id=eq.${id}&select=request_id,provider,model,action,plan,input_tokens,output_tokens,credits,cost_usd,status,created_at&order=created_at.asc`,
+      ),
+      select(
+        `/rest/v1/ai_usage_daily?user_id=eq.${id}&select=day,provider,model,action,plan,requests,input_tokens,output_tokens,credits,cost_usd,failures`,
+      ),
+      select(
+        `/rest/v1/vault_records?user_id=eq.${id}&select=collection,record_id,ciphertext,revision,deleted_at,client_updated_at,created_at,updated_at&order=created_at.asc`,
+      ),
+    ]);
+
+  return {
+    format: "pbj-account-export-v1",
+    exportedAt: new Date().toISOString(),
+    account: {
+      id: user.id,
+      email: user.email,
+      name: user.name,
+      createdAt: user.createdAt,
+      emailVerified: user.emailVerified === true,
+    },
+    profile: profiles[0] ?? null,
+    subscription: subscriptions[0] ?? null,
+    wallet: wallets[0] ?? null,
+    creditTransactions: transactions,
+    creditRequests: requests,
+    aiUsageEvents: usage,
+    aiUsageDaily: usageDaily,
+    vaultRecords: {
+      note: "Ciphertext only. Entries are decrypted on the device with the journal password and cannot be read from this export.",
+      records: vault,
+    },
+  };
+};
+
+/** Administrator rights are the only thing that blocks self-service deletion. */
+export const supabaseAccountIsAdministrator = async (userId: string): Promise<boolean> => {
+  if (!isUuid(userId)) return false;
+  const rows = await select(
+    `/rest/v1/admin_users?user_id=eq.${encodeURIComponent(userId)}&select=user_id`,
+  );
+  return rows.length > 0;
+};
+
+/**
+ * Deletes the Supabase identity. Profile, wallet, subscription, credit and
+ * usage rows cascade, and the audit-log trigger redacts its references.
+ */
+export const deleteSupabaseAccount = async (userId: string): Promise<void> => {
+  if (!isUuid(userId)) {
+    throw new SupabaseAuthError("Account not found.", 404, "account_not_found");
+  }
+  if (await supabaseAccountIsAdministrator(userId)) {
+    throw new SupabaseAuthError(
+      "Administrator accounts cannot be deleted from the app. Use the administrator recovery and provisioning procedure.",
+      409,
+      "administrator_account_protected",
+    );
+  }
+  const response = await serviceRequest(`/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    method: "DELETE",
+  });
+  if (response.status === 404) return;
+  if (response.status < 200 || response.status >= 300) {
+    throw new SupabaseAuthError(
+      "Your account could not be deleted right now. Try again shortly.",
+      503,
+      "account_deletion_failed",
+    );
+  }
+};
+
+/** Revokes every session for this account, on this device and any other. */
+export const revokeAllSupabaseSessions = async (
+  userId: string,
+  accessToken: string | null,
+): Promise<void> => {
+  revokeSupabaseUser(userId, Date.now());
+  if (accessToken) await logoutSupabase(accessToken, true);
+};

@@ -218,3 +218,25 @@ Remaining gaps: session revocation for a *removed* administrator relies on the p
 `admin_users` lookup rather than a session deny-list; expired-token handling is verified against
 Supabase rather than in the local stub; the rate limiter is per process, which matches this
 single-process deployment.
+
+## Account lifecycle (15 Nov 2026)
+
+| Check | Evidence |
+|---|---|
+| Export requires a session | `GET /api/auth/export` without a cookie returns `401 auth_required` |
+| Export is scoped to the caller | The response describes only the signed-in id and its own collections; it is served as an `attachment` |
+| Export leaks no secrets | The payload contains no password, salt, verifier or service-role key (asserted on the serialised body) |
+| Sign-out-everywhere needs a session | `POST /api/auth/sign-out-everywhere` without a cookie returns `401` |
+| Revocation is account-wide | A second session minted for the same account is rejected after revocation, as is the session that requested it |
+| Deletion needs a session and typed confirmation | `401` signed out; `400 confirmation_required` for `{}` and for lowercase `delete` |
+| Deletion is complete | The user, profile, wallet and subscription rows are gone; a later request with the dead cookie returns `401` and clears it |
+| Administrators are protected | With an `admin_users` row, deletion returns `409 administrator_account_protected` and the account still exists |
+| The legacy path behaves the same | `auth:test` 33/33: export omits the verifier, revocation kills other sessions, deletion removes the account |
+
+Suites: `npm run auth:supabase:test` 61/61, `npm run auth:test` 33/33, `npm run lint` clean.
+
+Residual risks: the export has no row cap, so a very large account produces a large single
+response; deletion wipes the local vault only on the device that made the request (the server
+cannot reach another browser's storage); the revocation cutoff is compared in whole
+milliseconds, so a session minted in the same millisecond as the cutoff is also revoked.
+Hosted end-to-end execution of these three routes remains part of tracker 3.6.

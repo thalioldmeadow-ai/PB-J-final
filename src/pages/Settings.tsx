@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useTheme } from '../components/ThemeProvider';
 import { useAuth } from '../components/AuthProvider';
 import { ThemeType, FontSizeType, FontType, ScheduleIntervalType, Routine, AiMemoryFact, AiStatus, AiProviderChoice, AiAgeBand } from '../types';
-import { Palette, Type, Layout, Shield, LogOut, Info, ChevronRight, Clock, Flame, Smartphone, ShieldCheck, Lightbulb } from '../components/icons';
+import { Palette, Type, Layout, Shield, LogOut, Info, ChevronRight, Clock, Flame, Smartphone, ShieldCheck, Lightbulb, Download, Trash2 } from '../components/icons';
 import { cn } from '../lib/utils';
 import { Link } from 'react-router-dom';
 import { storage } from '../lib/storage';
@@ -30,7 +30,19 @@ const currentStreak = (routine: Routine) => {
 
 const Settings: React.FC = () => {
   const { settings, updateSettings } = useTheme();
-  const { user, signOut, loading: authLoading } = useAuth();
+  const {
+    user,
+    signOut,
+    loading: authLoading,
+    exportData,
+    signOutEverywhere,
+    deleteAccountForever,
+  } = useAuth();
+  const [dataBusy, setDataBusy] = useState<'export' | 'everywhere' | 'delete' | null>(null);
+  const [dataNotice, setDataNotice] = useState<string | null>(null);
+  const [dataError, setDataError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
   const [routines, setRoutines] = useState<Routine[]>([]);
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [facts, setFacts] = useState<AiMemoryFact[]>([]);
@@ -53,6 +65,54 @@ const Settings: React.FC = () => {
       cancelled = true;
     };
   }, [user?.uid]);
+
+  const downloadData = async () => {
+    setDataBusy('export');
+    setDataError(null);
+    setDataNotice(null);
+    try {
+      const text = await exportData();
+      const blob = new Blob([text], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `plan-believe-journal-account-${new Date().toISOString().split('T')[0]}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setDataNotice('Your account data was downloaded.');
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'The export could not be prepared.');
+    } finally {
+      setDataBusy(null);
+    }
+  };
+
+  const signOutAllDevices = async () => {
+    setDataBusy('everywhere');
+    setDataError(null);
+    setDataNotice(null);
+    try {
+      await signOutEverywhere();
+      setDataNotice('Every session was signed out. Sign in again to continue.');
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'Sessions could not be signed out.');
+    } finally {
+      setDataBusy(null);
+    }
+  };
+
+  const deleteAccount = async () => {
+    if (deleteConfirm !== 'DELETE') return;
+    setDataBusy('delete');
+    setDataError(null);
+    setDataNotice(null);
+    try {
+      await deleteAccountForever();
+    } catch (error) {
+      setDataError(error instanceof Error ? error.message : 'The account could not be deleted.');
+      setDataBusy(null);
+    }
+  };
 
   const removeFact = async (id: string) => {
     await forgetMemory(id);
@@ -670,6 +730,98 @@ const Settings: React.FC = () => {
               </div>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
+          </div>
+
+          <div className="border-t border-border pt-3 space-y-2" id="your-data">
+            <h3 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+              Your data
+            </h3>
+            <p className="text-[10px] leading-relaxed text-muted-foreground">
+              Download a copy of what the server holds for this account. Journal entries stay
+              encrypted in this browser and are not part of that export.
+            </p>
+
+            <button
+              onClick={() => void downloadData()}
+              disabled={dataBusy !== null}
+              className="w-full flex items-center justify-between py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              <div className="flex items-center gap-2">
+                <Download className="w-4 h-4" />
+                <span>{dataBusy === 'export' ? 'Preparing…' : 'Download my data'}</span>
+              </div>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              onClick={() => void signOutAllDevices()}
+              disabled={dataBusy !== null}
+              className="w-full flex items-center justify-between py-2 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              <div className="flex items-center gap-2">
+                <LogOut className="w-4 h-4" />
+                <span>{dataBusy === 'everywhere' ? 'Signing out…' : 'Sign out everywhere'}</span>
+              </div>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+
+            {!deleteOpen ? (
+              <button
+                onClick={() => {
+                  setDeleteOpen(true);
+                  setDataError(null);
+                  setDataNotice(null);
+                }}
+                disabled={dataBusy !== null}
+                className="w-full flex items-center justify-between py-2 text-xs font-medium text-rose-600 "
+              >
+                <div className="flex items-center gap-2">
+                  <Trash2 className="w-4 h-4" />
+                  <span>Delete my account</span>
+                </div>
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-2">
+                <p className="text-[10px] leading-relaxed text-rose-700">
+                  This permanently deletes your account, profile, wallet, credit history, usage
+                  records and the encrypted entries stored for it. It cannot be undone. Administrator
+                  accounts cannot be deleted here.
+                </p>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-rose-700" htmlFor="delete-confirm">
+                  Type DELETE to confirm
+                </label>
+                <input
+                  id="delete-confirm"
+                  value={deleteConfirm}
+                  onChange={(event) => setDeleteConfirm(event.target.value)}
+                  autoComplete="off"
+                  className="w-full rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs text-foreground outline-none focus:border-rose-400"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => void deleteAccount()}
+                    disabled={deleteConfirm !== 'DELETE' || dataBusy !== null}
+                    className="rounded-lg bg-rose-600 px-3 py-2 text-[10px] font-black uppercase tracking-wider text-white disabled:opacity-40"
+                  >
+                    {dataBusy === 'delete' ? 'Deleting…' : 'Delete permanently'}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setDeleteOpen(false);
+                      setDeleteConfirm('');
+                    }}
+                    disabled={dataBusy === 'delete'}
+                    className="rounded-lg px-3 py-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {dataNotice && <p className="text-[10px] text-emerald-700">{dataNotice}</p>}
+            {dataError && <p className="text-[10px] text-rose-600">{dataError}</p>}
           </div>
         </div>
       </section>

@@ -232,6 +232,27 @@ export const serverResetPassword = async (
   return body.message || 'Your account password was updated. Sign in with it now.';
 };
 
+export const serverExportAccount = async (): Promise<string> => {
+  const response = await fetch('/api/auth/export', { credentials: 'same-origin' });
+  if (!response.ok) throw await parseError(response);
+  return await response.text();
+};
+
+export const serverSignOutEverywhere = async (): Promise<string> => {
+  const body = await request<{ message?: string }>('/api/auth/sign-out-everywhere', {
+    method: 'POST',
+  });
+  return body.message || 'Every session for this account was signed out.';
+};
+
+export const serverDeleteAccount = async (): Promise<string> => {
+  const body = await request<{ message?: string }>('/api/auth/account', {
+    method: 'DELETE',
+    body: JSON.stringify({ confirm: 'DELETE' }),
+  });
+  return body.message || 'Your account and its server-side data were deleted.';
+};
+
 export const serverLogout = async (): Promise<void> => {
   try {
     await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' });

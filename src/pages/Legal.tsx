@@ -140,10 +140,11 @@ export const PrivacyPolicy: React.FC = () => (
 
     <Section heading="How long it is kept">
       <p>
-        Until you remove it. "Delete account" in Settings erases the local account record and its
-        encrypted vault from this browser. The server account remains so the same verified identity
-        can sign in again; it holds no journal entries. Clearing this site's data removes the rest.
-        There is no backup, so deleted entries cannot be restored by anyone.
+        Until you remove it. "Delete my account" in Settings deletes your account on the server —
+        profile, wallet, credit history and usage records — and erases the local account record and
+        its encrypted vault from this browser. Administrator accounts cannot be deleted there. You
+        can also download a copy of your server-side data first. There is no backup, so deleted
+        entries cannot be restored by anyone.
       </p>
     </Section>
 
@@ -361,8 +362,8 @@ export const CookiePolicy: React.FC = () => (
     <Section heading="Clearing it">
       <p>
         Clearing site data for this origin deletes the account and every encrypted entry with it. If
-        you only want to remove one account, use "Delete account" in Settings, which leaves the rest
-        of the browser untouched.
+        you only want to remove one account, use "Delete my account" in Settings, which deletes that
+        account on the server too and leaves the rest of the browser untouched.
       </p>
     </Section>
   </LegalShell>

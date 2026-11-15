@@ -83,6 +83,7 @@ const usersByEmail = new Map<string, string>();
 const profiles = new Map<string, MockProfile>();
 const wallets = new Map<string, MockWallet>();
 const subscriptions = new Map<string, MockSubscription>();
+const adminUsers = new Set<string>();
 const tokens = new Map<string, { userId: string; expiresIn: number }>();
 const refreshTokens = new Map<string, string>();
 const verificationTokens = new Map<string, { userId: string; type: string; used: boolean }>();
@@ -272,6 +273,19 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
     return noContent();
   }
 
+  if (url.pathname.startsWith("/auth/v1/admin/users/") && method === "DELETE") {
+    const id = decodeURIComponent(url.pathname.split("/").pop() || "");
+    const user = users.get(id);
+    if (!user) return json(404, { msg: "User not found" });
+    users.delete(id);
+    usersByEmail.delete(user.email);
+    profiles.delete(id);
+    wallets.delete(id);
+    subscriptions.delete(id);
+    adminUsers.delete(id);
+    return json(200, {});
+  }
+
   if (url.pathname === "/rest/v1/rpc/create_profile_and_wallet") {
     rpcCalls += 1;
     ensureAccount(String(body.p_user_id), String(body.p_display_name || "Member"));
@@ -301,6 +315,25 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
     const id = (url.searchParams.get("user_id") || "").replace(/^eq\./, "");
     const subscription = subscriptions.get(id);
     return json(200, subscription ? [subscription] : []);
+  }
+
+  if (url.pathname === "/rest/v1/admin_users") {
+    const id = (url.searchParams.get("user_id") || "").replace(/^eq\./, "");
+    return json(200, adminUsers.has(id) ? [{ user_id: id }] : []);
+  }
+
+  if (
+    [
+      "/rest/v1/credit_transactions",
+      "/rest/v1/credit_requests",
+      "/rest/v1/ai_usage_events",
+      "/rest/v1/ai_usage_daily",
+      "/rest/v1/vault_records",
+    ].includes(url.pathname)
+  ) {
+    // Empty collections are enough to prove the export shape; the rows
+    // themselves are covered by the database suites.
+    return json(200, []);
   }
 
   return json(500, { message: `unexpected mocked Supabase request: ${method} ${url.pathname}` });
@@ -334,6 +367,7 @@ const call = async (route: string, init?: RequestInit) => {
     location: response.headers.get("location") || "",
     setCookie,
     cookie: setCookie.split(";")[0],
+    disposition: response.headers.get("content-disposition") || "",
   };
 };
 
@@ -547,6 +581,122 @@ try {
   check("repeated logins and reads do not create another wallet", wallets.size === walletCountBefore
     && Number(wallets.get(ada.id)?.balance) === 100, { walletCountBefore, wallets: wallets.size });
   check("the idempotent account RPC was used", rpcCalls >= 3, rpcCalls);
+
+  // --- account export -----------------------------------------------------
+  response = await call("/api/auth/export");
+  check("export requires a session", response.status === 401
+    && response.body?.code === "auth_required", response.body);
+
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  check("deletion requires a session even with the right confirmation", response.status === 401
+    && response.body?.code === "auth_required", response.body);
+
+  response = await call("/api/auth/sign-out-everywhere", { method: "POST" });
+  check("sign out everywhere requires a session", response.status === 401
+    && response.body?.code === "auth_required", response.body);
+
+  const lifeUser = createUser("lifecycle@example.test", "lifecycle password", true);
+  const lifeLogin = await login("lifecycle@example.test", "lifecycle password");
+  const lifeCookie = lifeLogin.cookie;
+  check("lifecycle account signs in", lifeLogin.status === 200 && Boolean(lifeCookie), lifeLogin.body);
+
+  response = await call("/api/auth/export", { headers: { Cookie: lifeCookie } });
+  const exportText = JSON.stringify(response.body);
+  check("export returns the signed-in account's own data", response.status === 200
+    && response.body?.format === "pbj-account-export-v1"
+    && response.body?.account?.id === lifeUser.id
+    && response.body?.account?.email === "lifecycle@example.test"
+    && response.body?.profile?.display_name === "lifecycle"
+    && Number(response.body?.wallet?.balance) === 100
+    && Array.isArray(response.body?.vaultRecords?.records), response.body);
+  check("export is offered as a download", /attachment/i.test(response.disposition)
+    && /json/i.test(response.disposition), response.disposition);
+  check("export never contains a password hash or the service-role key",
+    !exportText.includes("lifecycle password")
+    && !exportText.includes("phase4-service-role-key")
+    && !/auth_hash|authHash|"salt"/i.test(exportText),
+    Object.keys(response.body || {}));
+  check("export keeps each collection separate", Array.isArray(response.body?.creditTransactions)
+    && Array.isArray(response.body?.aiUsageEvents)
+    && Array.isArray(response.body?.creditRequests), Object.keys(response.body || {}));
+
+  // --- sign out everywhere -------------------------------------------------
+  const secondLogin = await login("lifecycle@example.test", "lifecycle password");
+  const secondCookie = secondLogin.cookie;
+  check("a second session exists before revocation", secondLogin.status === 200 && Boolean(secondCookie));
+
+  response = await call("/api/auth/sign-out-everywhere", {
+    method: "POST",
+    headers: { Cookie: lifeCookie },
+  });
+  check("sign out everywhere succeeds", response.status === 200 && response.body?.ok === true, response.body);
+  check("sign out everywhere clears the current cookie", /serene_session=;/i.test(response.setCookie), response.setCookie);
+
+  response = await call("/api/auth/me", { headers: { Cookie: secondCookie } });
+  check("a session on another device is revoked", response.status === 401, response.status);
+  response = await call("/api/auth/me", { headers: { Cookie: lifeCookie } });
+  check("the session that asked for revocation is revoked too", response.status === 401, response.status);
+
+  // --- account deletion ---------------------------------------------------
+  // A revocation cutoff is compared with whole milliseconds, so wait one
+  // tick before minting the next session.
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const deletionLogin = await login("lifecycle@example.test", "lifecycle password");
+  const deletionCookie = deletionLogin.cookie;
+  check("the account can sign in again after revocation", deletionLogin.status === 200 && Boolean(deletionCookie));
+
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(deletionCookie),
+    body: JSON.stringify({}),
+  });
+  check("deletion requires the typed confirmation", response.status === 400
+    && response.body?.code === "confirmation_required", response.body);
+  check("a refused deletion keeps the account", users.has(lifeUser.id) && profiles.has(lifeUser.id));
+
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(deletionCookie),
+    body: JSON.stringify({ confirm: "delete" }),
+  });
+  check("a lowercase confirmation is refused", response.status === 400
+    && users.has(lifeUser.id), response.body);
+
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(deletionCookie),
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  check("confirmed deletion removes the account", response.status === 200
+    && response.body?.ok === true, response.body);
+  check("deletion removed the user and its rows",
+    !users.has(lifeUser.id)
+    && !usersByEmail.has("lifecycle@example.test")
+    && !profiles.has(lifeUser.id)
+    && !wallets.has(lifeUser.id)
+    && !subscriptions.has(lifeUser.id),
+    { users: users.size, profiles: profiles.size });
+
+  response = await call("/api/auth/me", { headers: { Cookie: deletionCookie } });
+  check("a deleted account's session is rejected", response.status === 401, response.status);
+  check("the rejection also clears the dead cookie", /serene_session=;/i.test(response.setCookie), response.setCookie);
+
+  // --- administrator accounts are protected -------------------------------
+  adminUsers.add(ada.id);
+  const adminLogin = await login("ada@example.test", "new account password");
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(adminLogin.cookie),
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  check("an administrator account cannot be self-deleted", response.status === 409
+    && response.body?.code === "administrator_account_protected", response.body);
+  check("the administrator account still exists", users.has(ada.id) && profiles.has(ada.id));
+  adminUsers.delete(ada.id);
 
   // --- logout -------------------------------------------------------------
   response = await call("/api/auth/logout", {

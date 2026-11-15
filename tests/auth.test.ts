@@ -249,6 +249,43 @@ try {
   check("the first request is allowed", first.status === 200, first.body);
   check("rotating a client header cannot bypass the account limit", second.status === 429 && second.body?.code === "rate_limited", second.body);
 
+  // --- export, revocation and deletion (legacy store) ---------------------
+
+  response = await register("Mode", "mode@example.test", secret("7"));
+  const modeCookie = response.cookie;
+  const modeId = response.body.user.id;
+
+  response = await call(`${base}/api/auth/export`, { headers: authed(modeCookie) });
+  const modeExport = JSON.stringify(response.body);
+  check("export returns the account without its verifier", response.status === 200
+    && response.body?.account?.id === modeId
+    && !modeExport.includes(secret("g"))
+    && !/authHash|auth_hash/i.test(modeExport), response.body);
+
+  const modeSecond = await login("mode@example.test", secret("7"));
+  response = await call(`${base}/api/auth/sign-out-everywhere`, { method: "POST", headers: authed(modeCookie) });
+  check("legacy sign out everywhere succeeds", response.status === 200 && response.body?.ok === true, response.body);
+  response = await call(`${base}/api/auth/me`, { headers: authed(modeSecond.cookie) });
+  check("another legacy session is revoked", response.status === 401, response.status);
+
+  const modeThird = await login("mode@example.test", secret("7"));
+  response = await call(`${base}/api/auth/account`, {
+    method: "DELETE",
+    headers: authed(modeThird.cookie),
+    body: JSON.stringify({}),
+  });
+  check("legacy deletion requires the typed confirmation", response.status === 400
+    && response.body?.code === "confirmation_required", response.body);
+
+  response = await call(`${base}/api/auth/account`, {
+    method: "DELETE",
+    headers: authed(modeThird.cookie),
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  check("legacy account deletion succeeds", response.status === 200 && response.body?.ok === true, response.body);
+  response = await login("mode@example.test", secret("7"));
+  check("a deleted legacy account cannot log in", response.status === 401, response.body);
+
   // --- logout -------------------------------------------------------------
 
   response = await call(`${base}/api/auth/logout`, { method: "POST", headers: authed(adaCookie) });
