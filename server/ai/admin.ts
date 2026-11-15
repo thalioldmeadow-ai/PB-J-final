@@ -31,6 +31,7 @@ import {
 } from "./overrides";
 import { buildSpendingOverview } from "./spending";
 import { AdminAuthError, adminActor, requireAdmin } from "../security/adminAuth";
+import { adminMutationLimiter } from "../security/adminRateLimit";
 import { recordAdminAudit } from "../security/adminAudit";
 import {
   loadSupabaseAdminOverview,
@@ -80,6 +81,45 @@ router.use((_req, res, next) => {
 });
 
 router.use(requireAdmin);
+// Server-side burst protection for mutations, keyed by administrator identity.
+router.use(adminMutationLimiter);
+
+/**
+ * Every mutating endpoint declares the properties it accepts. Anything else is
+ * refused before the handler runs, so an unexpected property can never be
+ * stored, audited as a success, or silently ignored.
+ */
+const mutationBodyKeys = (path: string): readonly string[] | undefined => {
+  const map: Record<string, readonly string[]> = {
+    "/settings": AI_SETTINGS_KEYS,
+    "/settings/test": AI_SETTINGS_KEYS,
+    "/spending/settings": SPENDING_SETTINGS_KEYS,
+    "/spending/emergency": ["paused", "reason", "confirm"],
+    "/credits/settings": ["actions", "plans"],
+    "/credits/supabase/settings": ["actions", "plans"],
+    "/credits/supabase/adjustments": ["userId", "delta", "reason", "requestId"],
+    "/credits/plan": ["userId", "plan"],
+    "/credits/status": ["userId", "status"],
+    "/users/ai": ["userId", "enabled"],
+    "/monitoring/alerts/review": ["alertKey", "status", "note"],
+  };
+  return map[path];
+};
+
+router.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.method !== "POST") return next();
+  const allowed = mutationBodyKeys(req.path);
+  if (!allowed) return next();
+  const body =
+    req.body && typeof req.body === "object" && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : {};
+  const key = unknownKey(body, allowed);
+  if (key) {
+    return res.status(400).json({ error: `Unknown setting: ${key}.`, code: "unknown_settings_key" });
+  }
+  next();
+});
 
 type AuditableRequest = Request & { adminAuditRequestId?: string };
 
@@ -529,6 +569,41 @@ const spendingLimitKeys = [
   "costPerMonthPerUserUsd",
 ] as const;
 
+/**
+ * Reject properties this endpoint does not define. Silently ignoring them made
+ * a misspelt key look like a saved change and widened the mutation surface.
+ */
+const unknownKey = (body: Record<string, unknown>, allowed: readonly string[]): string | null => {
+  for (const key of Object.keys(body)) {
+    if (!allowed.includes(key)) return key;
+  }
+  return null;
+};
+
+const AI_SETTINGS_KEYS = [
+  "providers",
+  "defaultModel",
+  "backupModel",
+  "fallbackModels",
+  "featureModels",
+  "disabledModels",
+  "limits",
+  "warningThresholds",
+  "modelLimits",
+  "providerLimits",
+  "reason",
+  "confirm",
+] as const;
+
+const SPENDING_SETTINGS_KEYS = [
+  "limits",
+  ...spendingLimitKeys,
+  "warningThresholds",
+  "modelLimits",
+  "reason",
+  "confirm",
+] as const;
+
 const confirmation = (body: Record<string, unknown>): { ok: true; reason: string } | { ok: false; code: string; message: string } => {
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
   if (body.confirm !== true) {
@@ -895,6 +970,13 @@ router.get("/credits/supabase/users/:userId", async (req: Request, res: Response
 router.post("/credits/supabase/settings", async (req: Request, res: Response) => {
   const actor = adminActor(req);
   if (!actor) return res.status(401).json({ error: "Administrator access is required.", code: "admin_auth_required" });
+  const unknown = unknownKey(
+    req.body && typeof req.body === "object" ? (req.body as Record<string, unknown>) : {},
+    ["actions", "plans"],
+  );
+  if (unknown) {
+    return res.status(400).json({ error: `Unknown credit setting: ${unknown}.`, code: "unknown_settings_key" });
+  }
   try {
     const config = await updateAdminCreditSettings(
       {
@@ -1144,6 +1226,11 @@ router.post("/settings", async (req: Request, res: Response) => {
     });
     return res.status(status).json({ error: message, code });
   };
+
+  const unknownSetting = unknownKey(body as Record<string, unknown>, AI_SETTINGS_KEYS);
+  if (unknownSetting) {
+    return fail(400, `Unknown AI setting: ${unknownSetting}.`, "unknown_settings_key");
+  }
 
   // Emergency state and global on/off switches have dedicated audited routes.
   // Do not let a generic settings patch set or clear them silently.

@@ -198,3 +198,23 @@ redacted, and only the two real accounts remain. See `docs/account-deletion.md`.
 - `relforcerowsecurity = false` everywhere by design; keep the service-role key server-only.
 - Email confirmation, AI provider settlement, RevenueCat purchase/webhook lifecycle and
   legacy credit migration remain unverified (tracked in `docs/development-tracker.md`).
+
+## Administrator hardening (15 Nov 2026)
+
+| Check | Evidence |
+|---|---|
+| Unknown settings keys rejected | `unknown_settings_key` from `/settings`, `/spending/settings`, `/credits/settings`, `/credits/supabase/settings`, plus the router-level allowlist for plan, status, user-AI, adjustment and alert-review bodies |
+| Types and ranges enforced | `ai:admin:settings:test` covers non-numeric costs, out-of-range costs, plan periods and allocations; values are refused rather than clamped |
+| Confirmation preserved | Spending limits still require `confirm: true` and a 3–300 character reason (`confirmation_required`, `reason_required`) |
+| Refusals change nothing | The same suite asserts the stored cost is unchanged after every rejected request |
+| Audit accuracy | Successful changes record the Supabase administrator id; rejected changes are recorded with `success: false` and an error code |
+| Burst protection | Per-administrator fixed window; `429 too_many_admin_changes` with `Retry-After`; reads exempt; other administrators unaffected |
+| Duplicate credit adjustments | Adjustment `requestId` is idempotent in the database function and returns `duplicate: true` without a second balance change |
+| Revocation | Removing the `admin_users` row returns 403 on the next request with the same still-valid token |
+| Ordinary accounts | 403 at AAL2 as well: MFA never grants administrator rights |
+| Recovery | Service-role only, refuses accounts not in `admin_users`, removes TOTP factors only |
+
+Remaining gaps: session revocation for a *removed* administrator relies on the per-request
+`admin_users` lookup rather than a session deny-list; expired-token handling is verified against
+Supabase rather than in the local stub; the rate limiter is per process, which matches this
+single-process deployment.

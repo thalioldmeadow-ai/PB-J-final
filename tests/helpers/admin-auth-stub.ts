@@ -77,9 +77,15 @@ export const adminToken = (label: string, options: AdminAuthStubOptions = {}): s
 export interface AdminAuthStubState {
   verifiedFactors: number;
   failFactorLookup: boolean;
+  /** False simulates an administrator removed from admin_users. */
+  adminExists: boolean;
 }
 
-let stubState: AdminAuthStubState = { verifiedFactors: 0, failFactorLookup: false };
+let stubState: AdminAuthStubState = {
+  verifiedFactors: 0,
+  failFactorLookup: false,
+  adminExists: true,
+};
 
 /** Change what the stub reports for later requests without reinstalling it. */
 export const setAdminAuthStubState = (next: Partial<AdminAuthStubState>): void => {
@@ -98,6 +104,7 @@ export const installAdminAuthStub = (
   stubState = {
     verifiedFactors: options.verifiedFactors ?? 0,
     failFactorLookup: options.failFactorLookup ?? false,
+    adminExists: true,
   };
 
   const original = globalThis.fetch;
@@ -126,7 +133,7 @@ export const installAdminAuthStub = (
     }
 
     if (path.startsWith("/rest/v1/admin_users")) {
-      const wanted = decodeURIComponent(url).includes(TEST_ADMIN_ID);
+      const wanted = stubState.adminExists && decodeURIComponent(url).includes(TEST_ADMIN_ID);
       return json(200, wanted ? [{ user_id: TEST_ADMIN_ID }] : []);
     }
 

@@ -35,6 +35,74 @@ not a bypass: it requires the same server credential needed to add an administra
 account, and every subsequent dashboard request still needs a fresh AAL2 session. There is no shared
 recovery password and no replacement for the retired `AI_ADMIN_TOKEN`.
 
+## Settings validation and mutation protection (15 Nov 2026)
+
+Every administrator mutation declares the properties it accepts. A property outside that allowlist
+is refused with `400 unknown_settings_key` before the handler runs, so a misspelt key can no longer
+look like a saved change.
+
+| Endpoint | Accepted properties |
+|---|---|
+| `/settings` | `providers`, `defaultModel`, `backupModel`, `fallbackModels`, `featureModels`, `disabledModels`, `limits`, `warningThresholds`, `modelLimits`, `providerLimits`, `reason`, `confirm` |
+| `/spending/settings` | `limits` (or flat limit keys), `warningThresholds`, `modelLimits`, `reason`, `confirm` |
+| `/spending/emergency` | `paused`, `reason`, `confirm` |
+| `/credits/settings` | `actions`, `plans` |
+| `/credits/supabase/settings` | `actions`, `plans` |
+| `/credits/supabase/adjustments` | `userId`, `delta`, `reason`, `requestId` |
+| `/credits/plan`, `/credits/status`, `/users/ai` | `userId` plus `plan` / `status` / `enabled` |
+| `/monitoring/alerts/review` | `alertKey`, `status`, `note` |
+
+Values are type- and range-checked, not clamped: credit costs must be whole numbers 0–10,000, plan
+periods 1–3,650 days, allocations up to 1,000,000, reference labels within their length limits.
+Out-of-range values return `setting_out_of_range`; malformed bodies return `bad_credit_settings` or
+`no_credit_changes`. Nothing is written until validation passes, so a refused request leaves the
+stored configuration untouched.
+
+Spending limits, warning thresholds and the emergency pause require `confirm: true` and a 3–300
+character `reason`. Every accepted and refused change is audited with the administrator identity,
+the values sent and an error code for failures.
+
+**Rate limiting.** Mutating admin routes are limited per administrator to 60 requests a minute
+(fixed window, in memory, keyed by the verified Supabase user id). Exceeding it returns
+`429 too_many_admin_changes` with `Retry-After`; reads are never limited and other administrators
+are unaffected. `ADMIN_MUTATION_LIMIT` overrides the limit; the automated suites run with it high
+and set it low only to assert the refusal.
+
+**Duplicate protection.** Credit adjustments carry a `requestId` (8–80 characters). The database
+function treats a repeat of the same id as the same operation and returns `duplicate: true` without
+changing a balance, so a double-click or a retried request cannot apply a second adjustment.
+
+## Administrator lifecycle and revocation
+
+- `admin_users` is the only source of administrator rights. It is read with the service role on
+  **every** request, so deleting the row revokes access immediately — a still-valid JWT, a cached
+  tab or a refreshed session all receive `403 administrator_required` on the next call.
+- The MFA requirement is also recomputed per request from the account's verified factors, so
+  removing a factor lowers the requirement and adding one raises it without a deploy.
+- Sessions are not tracked or revocable individually beyond Supabase's own controls; revocation is
+  therefore enforced by the per-request `admin_users` check rather than by a session list.
+- Administrator rows do not expire. Review `admin_users` when someone changes role, and delete the
+  row to revoke. The permanent Gmail administrator is left in place.
+- Recovery (`admin:mfa:recovery`) requires the server service-role credential, refuses any account
+  that is not already in `admin_users`, and only removes that account's TOTP factors. It cannot
+  grant administrator access, and it leaves a complete audit trail in the terminal output.
+
+## Mandatory MFA rollout checklist
+
+Do **not** set `ADMIN_MFA_REQUIRED=true` until all of these are done:
+
+1. The Gmail administrator has enrolled an authenticator and verified a code.
+2. AAL2 access is confirmed against the hosted Supabase project (dashboard data loads after the
+   code is accepted).
+3. The administrator has signed out and completed a fresh password + code sign-in.
+4. `npm run admin:mfa:recovery -- --email <address> --list` has been reviewed and confirmed safe.
+
+Impact of enabling it: a password-only session is refused outright with
+`403 mfa_enrollment_required` until the account has a verified factor, so an unenrolled
+administrator cannot use the dashboard or the API. The rollback is to unset the variable and
+restart; enrolled administrators keep needing AAL2 either way. Enabling it is a hosted security
+change and requires explicit approval.
+
 ## Dashboard sign-in (14 Nov 2026)
 
 The dashboard now signs administrators in with their normal Supabase account: email and password

@@ -1344,14 +1344,130 @@ export const creditOverview = (): CreditOverview => {
   };
 };
 
-export const updateCreditConfig = (input: unknown): CreditOverview => {
-  const raw = input && typeof input === "object" ? (input as Record<string, unknown>) : {};
-  const actions = raw.actions && typeof raw.actions === "object" ? raw.actions : {};
-  const plans = raw.plans && typeof raw.plans === "object" ? raw.plans : {};
+const CREDIT_SETTINGS_KEYS = ["actions", "plans"] as const;
+const ACTION_SETTINGS_KEYS = ["cost", "label", "description"] as const;
+const PLAN_SETTINGS_KEYS = [
+  "label",
+  "creditsPerPeriod",
+  "periodDays",
+  "requestsPerDay",
+  "tokensPerDay",
+  "memoryLimit",
+  "historyLimit",
+  "historyCharLimit",
+  "maxAttachments",
+  "advancedFeatures",
+] as const;
 
-  if (!actions || typeof actions !== "object" || !plans || typeof plans !== "object") {
-    throw new CreditError("Credit settings must include actions and plans.", 400, "bad_credit_settings");
+const PLAN_INTEGER_RANGES: Record<string, [number, number]> = {
+  creditsPerPeriod: [0, 1_000_000],
+  periodDays: [1, 3_650],
+  requestsPerDay: [1, 100_000],
+  tokensPerDay: [1_000, 100_000_000],
+  memoryLimit: [0, 50],
+  historyLimit: [0, 40],
+  historyCharLimit: [500, 40_000],
+  maxAttachments: [0, 4],
+};
+
+/**
+ * Strict validation for credit settings. Unknown keys, wrong types and
+ * out-of-range values are rejected before anything is written; silently
+ * dropping them made a typo look like a successful save.
+ */
+const validateCreditSettings = (input: unknown): { actions: Record<string, unknown>; plans: Record<string, unknown> } => {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new CreditError("Credit settings must be an object.", 400, "bad_credit_settings");
   }
+  const raw = input as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (!(CREDIT_SETTINGS_KEYS as readonly string[]).includes(key)) {
+      throw new CreditError(`Unknown credit setting: ${key}.`, 400, "unknown_settings_key");
+    }
+  }
+  if (raw.actions === undefined && raw.plans === undefined) {
+    throw new CreditError("No credit settings were supplied.", 400, "no_credit_changes");
+  }
+
+  const actionsRaw = raw.actions ?? {};
+  const plansRaw = raw.plans ?? {};
+  if (typeof actionsRaw !== "object" || actionsRaw === null || Array.isArray(actionsRaw)) {
+    throw new CreditError("Credit actions must be an object.", 400, "bad_credit_settings");
+  }
+  if (typeof plansRaw !== "object" || plansRaw === null || Array.isArray(plansRaw)) {
+    throw new CreditError("Credit plans must be an object.", 400, "bad_credit_settings");
+  }
+
+  for (const [key, value] of Object.entries(actionsRaw as Record<string, unknown>)) {
+    if (!isActionKey(key)) {
+      throw new CreditError(`Unknown credit action: ${key}.`, 400, "unknown_settings_key");
+    }
+    if (typeof value === "number") {
+      if (!Number.isInteger(value) || value < 0 || value > 10_000) {
+        throw new CreditError(`Credit cost for ${key} must be a whole number from 0 to 10000.`, 400, "setting_out_of_range");
+      }
+      continue;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new CreditError(`Credit action ${key} must be an object.`, 400, "bad_credit_settings");
+    }
+    const source = value as Record<string, unknown>;
+    for (const field of Object.keys(source)) {
+      if (!(ACTION_SETTINGS_KEYS as readonly string[]).includes(field)) {
+        throw new CreditError(`Unknown action setting: ${field}.`, 400, "unknown_settings_key");
+      }
+    }
+    if ("cost" in source && (!Number.isInteger(source.cost) || (source.cost as number) < 0 || (source.cost as number) > 10_000)) {
+      throw new CreditError(`Credit cost for ${key} must be a whole number from 0 to 10000.`, 400, "setting_out_of_range");
+    }
+    for (const field of ["label", "description"] as const) {
+      if (!(field in source)) continue;
+      if (typeof source[field] !== "string" || !(source[field] as string).trim()) {
+        throw new CreditError(`${field} for ${key} must be text.`, 400, "setting_out_of_range");
+      }
+      const limit = field === "label" ? 80 : 160;
+      if ((source[field] as string).trim().length > limit) {
+        throw new CreditError(`${field} for ${key} must be ${limit} characters or fewer.`, 400, "setting_out_of_range");
+      }
+    }
+  }
+
+  for (const [key, value] of Object.entries(plansRaw as Record<string, unknown>)) {
+    if (!isPlanId(key)) {
+      throw new CreditError(`Unknown credit plan: ${key}.`, 400, "unknown_settings_key");
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new CreditError(`Credit plan ${key} must be an object.`, 400, "bad_credit_settings");
+    }
+    const source = value as Record<string, unknown>;
+    for (const field of Object.keys(source)) {
+      if (!(PLAN_SETTINGS_KEYS as readonly string[]).includes(field)) {
+        throw new CreditError(`Unknown plan setting: ${field}.`, 400, "unknown_settings_key");
+      }
+    }
+    for (const [field, [min, max]] of Object.entries(PLAN_INTEGER_RANGES)) {
+      if (!(field in source)) continue;
+      const parsed = source[field];
+      if (typeof parsed !== "number" || !Number.isInteger(parsed) || parsed < min || parsed > max) {
+        throw new CreditError(`${field} for ${key} must be a whole number from ${min} to ${max}.`, 400, "setting_out_of_range");
+      }
+    }
+    if ("advancedFeatures" in source && typeof source.advancedFeatures !== "boolean") {
+      throw new CreditError(`advancedFeatures for ${key} must be true or false.`, 400, "setting_out_of_range");
+    }
+    if ("label" in source && (typeof source.label !== "string" || !source.label.trim())) {
+      throw new CreditError(`label for ${key} must be text.`, 400, "setting_out_of_range");
+    }
+  }
+
+  return {
+    actions: actionsRaw as Record<string, unknown>,
+    plans: plansRaw as Record<string, unknown>,
+  };
+};
+
+export const updateCreditConfig = (input: unknown): CreditOverview => {
+  const { actions, plans } = validateCreditSettings(input);
 
   const store = readStore();
   const next = cleanConfig({
