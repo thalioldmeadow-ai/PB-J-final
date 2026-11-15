@@ -37,6 +37,18 @@ const isProduction = process.env.NODE_ENV === "production" ||
  * server needs inline styles and a websocket for hot reload, so the development
  * policy is looser by exactly those allowances.
  */
+// The administrator dashboard signs in against Supabase Auth from the browser,
+// so that one project origin must be reachable by fetch. It is derived from the
+// server-side URL rather than a wildcard, and omitted when Supabase is unset.
+const supabaseConnectSource = (() => {
+  try {
+    const raw = (process.env.SUPABASE_URL || "").trim();
+    return raw ? ` ${new URL(raw).origin}` : "";
+  } catch {
+    return "";
+  }
+})();
+
 const contentSecurityPolicy = isProduction
   ? [
       "default-src 'self'",
@@ -51,7 +63,7 @@ const contentSecurityPolicy = isProduction
       "img-src 'self' data: blob: https://*.stripe.com https://sdk.revenuecat-static.com",
       "media-src 'self' blob:",
       "font-src 'self' https://sdk.revenuecat-static.com",
-      "connect-src 'self' https://api.revenuecat.com https://e.revenue.cat https://*.stripe.com",
+      `connect-src 'self' https://api.revenuecat.com https://e.revenue.cat https://*.stripe.com${supabaseConnectSource}`,
       "frame-src 'self' https://*.stripe.com",
       "worker-src 'self' blob:",
     ].join("; ")
@@ -67,7 +79,7 @@ const contentSecurityPolicy = isProduction
       "img-src 'self' data: blob: https://*.stripe.com https://sdk.revenuecat-static.com",
       "media-src 'self' blob:",
       "font-src 'self' data: https://sdk.revenuecat-static.com",
-      "connect-src 'self' ws: wss: https://api.revenuecat.com https://e.revenue.cat https://*.stripe.com",
+      `connect-src 'self' ws: wss: https://api.revenuecat.com https://e.revenue.cat https://*.stripe.com${supabaseConnectSource}`,
       "frame-src 'self' https://*.stripe.com",
       "worker-src 'self' blob:",
     ].join("; ");
