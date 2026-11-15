@@ -104,7 +104,16 @@ if (!Array.isArray(membership) || membership.length === 0) {
   process.exit(3);
 }
 
-const factors = (found.factors ?? []).filter((factor) => (factor.factor_type || "totp") === "totp");
+// listUsers() omits factors, so read the single account, which includes them.
+const detailResponse = await fetch(`${url}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+  headers,
+});
+if (!detailResponse.ok) {
+  console.error(`BLOCKED: the MFA factors could not be read (HTTP ${detailResponse.status}).`);
+  process.exit(3);
+}
+const detail = (await detailResponse.json()) as SupabaseUser;
+const factors = (detail.factors ?? []).filter((factor) => (factor.factor_type || "totp") === "totp");
 console.log(`administrator: ${email} (${userId})`);
 if (factors.length === 0) {
   console.log("factors: none enrolled — sign in with the password and enroll an authenticator.");
