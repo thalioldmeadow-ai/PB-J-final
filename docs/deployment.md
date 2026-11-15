@@ -1,5 +1,14 @@
 # Deployment
 
+**Production hosting plan:** see `docs/production-deployment.md` for the provider comparison, the
+recommended single-service Render architecture, persistent-disk/revocation analysis, DNS and TLS
+plan, environment template, checklist and rollback. Nothing there has been purchased or deployed.
+
+Two controls already exist for production: `GET /api/health` reports booleans only (auth
+configuration, Supabase reachability, `data/` writability) for the host or an uptime monitor, and a
+production process no longer reads `.env` unless `ALLOW_LOCAL_ENV_FILE=true` is set, so development
+credentials cannot leak into a deployment.
+
 ## The static-hosting problem
 
 `npm run build` produces Vite assets, but the application also needs the Express process in

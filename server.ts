@@ -1,4 +1,5 @@
 import express from "express";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import aiRouter from "./server/ai/routes";
@@ -13,11 +14,20 @@ const resolvedDirname = typeof __dirname !== "undefined"
   ? __dirname
   : path.dirname(resolvedFilename);
 
+// Detect production mode based on env or execution context (e.g., if compiled inside dist)
+const isProduction = process.env.NODE_ENV === "production" ||
+                     resolvedFilename.endsWith("server.cjs") ||
+                     resolvedDirname.endsWith("dist");
+
 // Local secrets: read .env from the working directory before any setting is
-// used. Variables already present in the real environment win over the file,
-// and a missing file is normal in production, where the host supplies secrets.
-// Values are never logged, returned or bundled: only server code reads them.
-if (typeof process.loadEnvFile === "function") {
+// used. Variables already present in the real environment win over the file.
+//
+// In production the host injects secrets, so .env is NOT read unless the
+// operator explicitly opts in with ALLOW_LOCAL_ENV_FILE=true (useful for a
+// local smoke test of dist/server.cjs). That stops a stray development .env
+// from silently supplying development credentials to a production process.
+const allowLocalEnvFile = !isProduction || process.env.ALLOW_LOCAL_ENV_FILE === "true";
+if (allowLocalEnvFile && typeof process.loadEnvFile === "function") {
   try {
     process.loadEnvFile(path.resolve(process.cwd(), ".env"));
   } catch {
@@ -25,10 +35,22 @@ if (typeof process.loadEnvFile === "function") {
   }
 }
 
-// Detect production mode based on env or execution context (e.g., if compiled inside dist)
-const isProduction = process.env.NODE_ENV === "production" ||
-                     resolvedFilename.endsWith("server.cjs") ||
-                     resolvedDirname.endsWith("dist");
+// A production process must never fall back to the legacy JSON account store.
+// If the host has not injected Supabase credentials, refuse to start instead of
+// silently serving accounts from a local file.
+if (isProduction) {
+  const missing = ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"]
+    .filter((name) => !(process.env[name] || "").trim());
+  const enabled = (process.env.SUPABASE_AUTH_ENABLED || "").toLowerCase() === "true";
+  if (!enabled || missing.length > 0) {
+    console.error(
+      "Refusing to start: production requires Supabase authentication. " +
+        `Missing or disabled: ${[...missing, ...(enabled ? [] : ["SUPABASE_AUTH_ENABLED=true"])].join(", ")}. ` +
+        "Set ALLOW_LOCAL_ENV_FILE=true only for a local smoke test of dist/server.cjs.",
+    );
+    process.exit(1);
+  }
+}
 
 /**
  * The app serves a same-origin API and built files. The headers below lock the
@@ -158,6 +180,58 @@ async function startServer() {
   });
 
   app.use(createRateLimiter(600, 60_000));
+
+  // Liveness/readiness for the host and uptime monitor. It reports booleans
+  // only: never a key, token, URL or user value. A degraded body still returns
+  // 200 so a transient Supabase outage does not trigger a restart loop; point
+  // the monitor at `status` instead.
+  let reachability = { checkedAt: 0, reachable: false };
+  const supabaseReachable = async (): Promise<boolean> => {
+    if (Date.now() - reachability.checkedAt < 10_000) return reachability.reachable;
+    const url = (process.env.SUPABASE_URL || "").trim().replace(/\/+$/, "");
+    const key = (process.env.SUPABASE_ANON_KEY || "").trim();
+    if (!url || !key) return false;
+    try {
+      const response = await fetch(`${url}/auth/v1/settings`, {
+        headers: { apikey: key },
+        signal: AbortSignal.timeout(2_500),
+      });
+      reachability = { checkedAt: Date.now(), reachable: response.ok };
+    } catch {
+      reachability = { checkedAt: Date.now(), reachable: false };
+    }
+    return reachability.reachable;
+  };
+
+  app.get("/api/health", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    let storageWritable = false;
+    try {
+      const dataDir = path.join(process.cwd(), "data");
+      fs.mkdirSync(dataDir, { recursive: true });
+      fs.accessSync(dataDir, fs.constants.W_OK);
+      storageWritable = true;
+    } catch {
+      storageWritable = false;
+    }
+    const authConfigured =
+      (process.env.SUPABASE_AUTH_ENABLED || "").toLowerCase() === "true" &&
+      Boolean((process.env.SUPABASE_URL || "").trim()) &&
+      Boolean((process.env.SUPABASE_ANON_KEY || "").trim()) &&
+      Boolean((process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim());
+    const database = await supabaseReachable();
+    const status = authConfigured && database && storageWritable ? "ok" : "degraded";
+    res.json({
+      status,
+      service: "plan-believe-journal",
+      uptimeSeconds: Math.round(process.uptime()),
+      checks: {
+        authConfigured,
+        supabaseReachable: database,
+        storageWritable,
+      },
+    });
+  });
 
   // Account registration and login. These routes set an HttpOnly session
   // cookie; every AI and billing route derives its user id from that session.
