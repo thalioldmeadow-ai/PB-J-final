@@ -1,4 +1,4 @@
-import { installAdminAuthStub } from "./helpers/admin-auth-stub";
+import { installAdminAuthStub, TEST_ADMIN_ID } from "./helpers/admin-auth-stub";
 /**
  * Phase 6.4 administrator credit-management tests.
  *
@@ -537,10 +537,10 @@ try {
     });
     check("an administrator can save credit settings through the API", http.status === 200 && http.body?.ok === true, http.body);
     check(
-      "settings forward the break-glass actor and values",
+      "settings forward the Supabase administrator actor and values",
       rpcCalls[0]?.name === "admin_credit_settings_update" &&
-        rpcCalls[0]?.body?.p_actor_type === "break_glass" &&
-        rpcCalls[0]?.body?.p_admin_user_id === null &&
+        rpcCalls[0]?.body?.p_actor_type === "admin_user" &&
+        rpcCalls[0]?.body?.p_admin_user_id === TEST_ADMIN_ID &&
         rpcCalls[0]?.body?.p_actions?.simple_message === 2 &&
         rpcCalls[0]?.body?.p_plans?.free?.creditsPerPeriod === 120 &&
         typeof rpcCalls[0]?.body?.p_request_id === "string",
@@ -570,7 +570,8 @@ try {
     check(
       "adjustments forward the actor, amount, reason and idempotency key",
       rpcCalls[0]?.name === "admin_credit_adjustment" &&
-        rpcCalls[0]?.body?.p_actor_type === "break_glass" &&
+        rpcCalls[0]?.body?.p_actor_type === "admin_user" &&
+        rpcCalls[0]?.body?.p_admin_user_id === TEST_ADMIN_ID &&
         rpcCalls[0]?.body?.p_user_id === alice &&
         rpcCalls[0]?.body?.p_delta === -5 &&
         rpcCalls[0]?.body?.p_reason === "Support correction" &&

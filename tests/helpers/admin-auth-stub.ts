@@ -43,12 +43,15 @@ export const installAdminAuthStub = (label: string): string => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-    if (url.startsWith(`${STUB_BASE}/auth/v1/user`)) {
+    // Match by path, not host: several suites reassign SUPABASE_URL after this
+    // helper installs, and the middleware follows the current value.
+    const path = url.replace(/^https?:\/\/[^/]+/, "");
+    if (path.startsWith("/auth/v1/user")) {
       const bearer = headerValue(init?.headers, "authorization");
       if (bearer !== `Bearer ${token}`) return json(401, { message: "invalid token" });
       return json(200, { id: TEST_ADMIN_ID, email: "admin@test.local" });
     }
-    if (url.startsWith(`${STUB_BASE}/rest/v1/admin_users`)) {
+    if (path.startsWith("/rest/v1/admin_users")) {
       const wanted = decodeURIComponent(url).includes(TEST_ADMIN_ID);
       return json(200, wanted ? [{ user_id: TEST_ADMIN_ID }] : []);
     }

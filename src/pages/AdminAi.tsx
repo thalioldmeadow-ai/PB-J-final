@@ -1,3 +1,4 @@
+import { adminAuthConfigured, currentAdminSession, onAdminSessionChange, signInAdmin, signOutAdmin } from '../lib/adminSupabase';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -214,6 +215,59 @@ const AdminAi: React.FC = () => {
   const [token, setToken] = useState('');
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState(false);
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+
+  // Restore an existing Supabase session and follow sign-out/expiry. The server
+  // still verifies every request and checks admin_users; this only supplies the
+  // credential the API already expects.
+  useEffect(() => {
+    let cancelled = false;
+    void currentAdminSession().then((session) => {
+      if (cancelled || !session?.access_token) return;
+      setSignedInEmail(session.user.email ?? null);
+      void load(session.access_token);
+    });
+    const unsubscribe = onAdminSessionChange((session) => {
+      setSignedInEmail(session?.user.email ?? null);
+      if (!session) {
+        setToken('');
+        setOverview(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const submitAdminSignIn = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setAuthBusy(true);
+    setAuthError(null);
+    setError(null);
+    try {
+      const session = await signInAdmin(adminEmail, adminPassword);
+      setAdminPassword('');
+      setSignedInEmail(session.user.email ?? null);
+      await load(session.access_token);
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Sign-in failed.');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const signOut = async () => {
+    await signOutAdmin();
+    setSignedInEmail(null);
+    setToken('');
+    setOverview(null);
+  };
   const [error, setError] = useState<string | null>(null);
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1096,25 +1150,56 @@ const AdminAi: React.FC = () => {
           </div>
         </div>
 
-        <div className="p-4 rounded-2xl bg-card border border-border shadow-sm space-y-3">
+        <form onSubmit={submitAdminSignIn} className="p-4 rounded-2xl bg-card border border-border shadow-sm space-y-3">
           <h2 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
             Administrator access
           </h2>
           <p className="text-[11px] text-muted-foreground leading-relaxed">
-            Administrator access is granted only by a Supabase sign-in whose account is listed in
-            the server-side admin_users table. There is no operator token any more: the shared
-            break-glass credential was retired on 14 November 2026.
+            Sign in with the Supabase account that is listed in the server-side admin_users table.
+            The server verifies the session on every request; ordinary accounts are refused.
           </p>
-          <p className="text-[11px] text-muted-foreground leading-relaxed">
-            This build has no browser-side Supabase session, so the dashboard cannot authenticate
-            from the page. Use the admin API with a Supabase access token
-            (npm run admin:endpoints) until administrator sign-in ships.
-          </p>
-          <p className="text-[10px] text-muted-foreground">
-            {loading ? 'Checking your session...' : 'Not signed in with a Supabase administrator account.'}
-          </p>
+          {!adminAuthConfigured() ? (
+            <p className="text-[11px] leading-relaxed text-amber-700">
+              Supabase sign-in is not configured in this build (VITE_SUPABASE_URL and
+              VITE_SUPABASE_ANON_KEY).
+            </p>
+          ) : (
+            <>
+              <input
+                type="email"
+                value={adminEmail}
+                onChange={(event) => setAdminEmail(event.target.value)}
+                aria-label="Administrator email"
+                autoComplete="username"
+                placeholder="you@example.com"
+                className="w-full px-3 py-2.5 rounded-xl bg-background border border-border text-sm"
+              />
+              <input
+                type="password"
+                value={adminPassword}
+                onChange={(event) => setAdminPassword(event.target.value)}
+                aria-label="Administrator password"
+                autoComplete="current-password"
+                placeholder="Account password"
+                className="w-full px-3 py-2.5 rounded-xl bg-background border border-border text-sm"
+              />
+              <button
+                type="submit"
+                disabled={authBusy || !adminEmail.trim() || !adminPassword}
+                className="w-full py-2.5 rounded-xl bg-primary text-primary-foreground text-[10px] font-black uppercase tracking-widest disabled:opacity-40"
+              >
+                {authBusy ? 'Signing in...' : loading ? 'Loading dashboard...' : 'Sign in'}
+              </button>
+            </>
+          )}
+          {authError && <p className="text-[10px] leading-relaxed text-rose-600">{authError}</p>}
           {error && <p className="text-[10px] leading-relaxed text-rose-600">{error}</p>}
-        </div>
+          {signedInEmail && !overview && (
+            <p className="text-[10px] leading-relaxed text-muted-foreground">
+              Signed in as {signedInEmail}, but the administrator dashboard was refused.
+            </p>
+          )}
+        </form>
 
         <Link to="/settings" className="block text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
           Back to Settings
@@ -1156,10 +1241,9 @@ const AdminAi: React.FC = () => {
         </button>
         <button
           onClick={() => {
-            setToken('');
-            setOverview(null);
+            void signOut();
           }}
-          aria-label="Lock dashboard"
+          aria-label="Sign out"
           className="p-2 rounded-full border border-border text-muted-foreground hover:text-rose-600"
         >
           <X className="w-4 h-4" />

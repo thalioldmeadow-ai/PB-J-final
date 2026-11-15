@@ -242,10 +242,12 @@ const baseLimits = {
 };
 
 const setLimits = async (limits: Partial<typeof baseLimits> = {}) => {
+  // /settings applies the same explicit-confirmation rule to spending limits as
+  // /spending/settings: the change must carry confirm:true and a reason.
   const response = await call(`${adminUrl}/settings`, {
     method: "POST",
     headers: adminHeaders,
-    body: JSON.stringify({ limits: { ...baseLimits, ...limits } }),
+    body: JSON.stringify({ limits: { ...baseLimits, ...limits }, confirm: true, reason: "audit suite baseline limits" }),
   });
   if (response.status !== 200) {
     throw new Error(`Could not set limits: ${JSON.stringify(response.body)}`);

@@ -1,5 +1,19 @@
 # Permanent administrator provisioning
 
+## Dashboard sign-in (14 Nov 2026)
+
+The dashboard now signs administrators in with their normal Supabase account: email and password
+via `supabase-js` (`src/lib/adminSupabase.ts`, anon key only, stored under the
+`pbj.admin.supabase.session` key), restored on load, refreshed automatically, and cleared on
+sign-out or expiry. Every request carries the Supabase access token, and the server still verifies
+it and checks `admin_users` itself. Ordinary accounts sign in yet get 403; anonymous visitors get
+401. No shared token exists, and the service-role key never reaches the browser.
+
+**Emergency administrator recovery without a token:** promote an existing confirmed account with
+`npm run admin:provision -- --apply --email <address>`; if the only administrator is locked out,
+promote another existing account the same way. Only someone with database or service-role access
+can do this, and every call is audited.
+
 **Status:** active since 14 Nov 2026. `admin_users` contains exactly one row,
 `thalioldmeadow@gmail.com` (`015abf3d…`), promoted with
 `npm run admin:provision -- --apply --email thalioldmeadow@gmail.com`. The other real account
