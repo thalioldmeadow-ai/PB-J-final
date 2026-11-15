@@ -22,6 +22,7 @@ import {
   serverAuthConfig,
   serverLogin,
   serverLoginLegacy,
+  serverChangePassword,
   serverDeleteAccount,
   serverExportAccount,
   serverLogout,
@@ -55,6 +56,7 @@ interface AuthContextType {
   signOut: () => Promise<void>;
   rename: (name: string) => void;
   removeAccount: () => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string, confirmPassword: string) => Promise<string>;
   exportData: () => Promise<string>;
   signOutEverywhere: () => Promise<string>;
   deleteAccountForever: () => Promise<string>;
@@ -286,6 +288,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setHasAccounts(listAccounts().length > 0);
   }, [user]);
 
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string, confirmPassword: string) =>
+      await serverChangePassword(currentPassword, newPassword, confirmPassword),
+    [],
+  );
+
   const exportData = useCallback(async () => {
     if (!user) throw new ServerAuthError('Sign in to export your account.', 'auth_required', 401);
     return await serverExportAccount();
@@ -329,6 +337,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signOut,
         rename,
         removeAccount,
+        changePassword,
         exportData,
         signOutEverywhere,
         deleteAccountForever,

@@ -319,6 +319,17 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
     return json(200, subscription ? [subscription] : []);
   }
 
+  if (url.pathname.startsWith("/auth/v1/admin/users/") && method === "PUT") {
+    const id = decodeURIComponent(url.pathname.split("/").pop() || "");
+    const user = users.get(id);
+    if (!user) return json(404, { msg: "User not found" });
+    if (typeof body.password !== "string" || body.password.length < 8) {
+      return json(422, { msg: "Password should be at least 8 characters" });
+    }
+    user.password = body.password;
+    return json(200, publicUser(user));
+  }
+
   if (url.pathname === "/rest/v1/admin_users") {
     const id = (url.searchParams.get("user_id") || "").replace(/^eq\./, "");
     return json(200, adminUsers.has(id) ? [{ user_id: id }] : []);
@@ -331,6 +342,8 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
       "/rest/v1/ai_usage_events",
       "/rest/v1/ai_usage_daily",
       "/rest/v1/vault_records",
+      "/rest/v1/billing_customer_aliases",
+      "/rest/v1/legacy_credit_imports",
     ].includes(url.pathname)
   ) {
     // Empty collections are enough to prove the export shape; the rows
@@ -639,7 +652,9 @@ try {
     Object.keys(response.body || {}));
   check("export keeps each collection separate", Array.isArray(response.body?.creditTransactions)
     && Array.isArray(response.body?.aiUsageEvents)
-    && Array.isArray(response.body?.creditRequests), Object.keys(response.body || {}));
+    && Array.isArray(response.body?.creditRequests)
+    && Array.isArray(response.body?.billingAliases)
+    && Array.isArray(response.body?.legacyCreditImports), Object.keys(response.body || {}));
 
   // --- sign out everywhere -------------------------------------------------
   const secondLogin = await login("lifecycle@example.test", "lifecycle password");
@@ -659,9 +674,8 @@ try {
   check("the session that asked for revocation is revoked too", response.status === 401, response.status);
 
   // --- account deletion ---------------------------------------------------
-  // A revocation cutoff is compared with whole milliseconds, so wait one
-  // tick before minting the next session.
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  // No delay: a session minted immediately after the revocation cutoff must
+  // still work, which is what the strict cutoff comparison is for.
   const deletionLogin = await login("lifecycle@example.test", "lifecycle password");
   const deletionCookie = deletionLogin.cookie;
   check("the account can sign in again after revocation", deletionLogin.status === 200 && Boolean(deletionCookie));
@@ -701,6 +715,64 @@ try {
   response = await call("/api/auth/me", { headers: { Cookie: deletionCookie } });
   check("a deleted account's session is rejected", response.status === 401, response.status);
   check("the rejection also clears the dead cookie", /serene_session=;/i.test(response.setCookie), response.setCookie);
+
+  // --- signed-in password change ------------------------------------------
+  const passwordUser = createUser("password@example.test", "original password", true);
+  const passwordLogin = await login("password@example.test", "original password");
+  const passwordCookie = passwordLogin.cookie;
+  check("the password-change account signs in", passwordLogin.status === 200 && Boolean(passwordCookie), passwordLogin.body);
+
+  response = await call("/api/auth/change-password", {
+    method: "POST",
+    headers: jsonHeaders(passwordCookie),
+    body: JSON.stringify({ currentPassword: "wrong password", newPassword: "replacement password", confirmPassword: "replacement password" }),
+  });
+  check("a wrong current password is refused", response.status === 401
+    && response.body?.code === "invalid_credentials", response.body);
+
+  response = await call("/api/auth/change-password", {
+    method: "POST",
+    headers: jsonHeaders(passwordCookie),
+    body: JSON.stringify({ currentPassword: "original password", newPassword: "replacement password", confirmPassword: "different password" }),
+  });
+  check("mismatched new passwords are refused", response.status === 400
+    && response.body?.code === "password_mismatch", response.body);
+
+  response = await call("/api/auth/change-password", {
+    method: "POST",
+    headers: jsonHeaders(passwordCookie),
+    body: JSON.stringify({ currentPassword: "original password", newPassword: "short", confirmPassword: "short" }),
+  });
+  check("a short new password is refused", response.status === 400
+    && response.body?.code === "weak_password", response.body);
+
+  const otherDevice = await login("password@example.test", "original password");
+  check("another device is signed in before the change", otherDevice.status === 200 && Boolean(otherDevice.cookie));
+
+  response = await call("/api/auth/change-password", {
+    method: "POST",
+    headers: jsonHeaders(passwordCookie),
+    body: JSON.stringify({ currentPassword: "original password", newPassword: "replacement password", confirmPassword: "replacement password" }),
+  });
+  check("the password changes with the current password", response.status === 200
+    && response.body?.ok === true && Boolean(response.cookie), response.body);
+  const rotatedCookie = response.cookie;
+
+  response = await call("/api/auth/me", { headers: { Cookie: otherDevice.cookie } });
+  check("another device is signed out by the change", response.status === 401, response.status);
+
+  response = await call("/api/auth/me", { headers: { Cookie: rotatedCookie } });
+  check("the caller stays signed in with a fresh session", response.status === 200
+    && response.body?.user?.id === passwordUser.id, response.body);
+
+  response = await call("/api/auth/me", { headers: { Cookie: passwordLogin.cookie } });
+  check("the old session cookie is revoked", response.status === 401, response.status);
+
+  response = await login("password@example.test", "original password");
+  check("the old password no longer works", response.status === 401, response.body);
+  response = await login("password@example.test", "replacement password");
+  check("the new password works", response.status === 200
+    && response.body?.user?.id === passwordUser.id, response.body);
 
   // --- administrator accounts are protected -------------------------------
   adminUsers.add(ada.id);

@@ -38,6 +38,7 @@ import {
   resolveSupabaseSession,
   revokeAllSupabaseSessions,
   revokeSupabaseSession,
+  setSupabasePassword,
   setSupabaseResetCookie,
   setSupabaseSessionCookie,
   supabaseAuthConfigured,
@@ -801,6 +802,47 @@ router.post("/logout", async (req: Request, res: Response) => {
   }
   res.setHeader("Set-Cookie", clearSessionCookie());
   return res.json({ ok: true });
+});
+
+router.post("/change-password", requireAuth, async (req: Request, res: Response) => {
+  if (!supabaseAuthConfigured()) {
+    return res.status(400).json({
+      error: "Password changes are not available with the local account store.",
+      code: "auth_not_configured",
+    });
+  }
+  const user = authUser(req)!;
+  const key = `${req.ip || "unknown"}:change:${user.id}`;
+  if (isLimited(key)) {
+    return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
+  }
+  try {
+    const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    if (!currentPassword) {
+      throw new AuthError("Enter your current password.", 400, "current_password_required");
+    }
+    const password = validPasswordInput(req.body?.newPassword);
+    if (req.body?.confirmPassword !== undefined && req.body.confirmPassword !== password) {
+      throw new AuthError("Those two passwords do not match.", 400, "password_mismatch");
+    }
+    if (password === currentPassword) {
+      throw new AuthError("Choose a password different from the current one.", 400, "password_unchanged");
+    }
+    // Proving the old password is what authorises the change, so a stolen
+    // session cookie alone cannot lock the owner out.
+    await loginSupabaseUser({ email: user.email, password: currentPassword });
+    await setSupabasePassword(user.id, password);
+    await revokeAllSupabaseSessions(user.id, supabaseSessionAccessToken(req));
+    const session = await loginSupabaseUser({ email: user.email, password });
+    clearLimit(key);
+    setSupabaseSessionCookie(res, session);
+    return res.json({
+      ok: true,
+      message: "Your password was updated. Other devices were signed out.",
+    });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
 router.get("/export", requireAuth, async (req: Request, res: Response) => {

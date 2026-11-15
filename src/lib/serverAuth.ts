@@ -232,6 +232,18 @@ export const serverResetPassword = async (
   return body.message || 'Your account password was updated. Sign in with it now.';
 };
 
+export const serverChangePassword = async (
+  currentPassword: string,
+  newPassword: string,
+  confirmPassword: string,
+): Promise<string> => {
+  const body = await request<{ message?: string }>('/api/auth/change-password', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword, newPassword, confirmPassword }),
+  });
+  return body.message || 'Your password was updated.';
+};
+
 export const serverExportAccount = async (): Promise<string> => {
   const response = await fetch('/api/auth/export', { credentials: 'same-origin' });
   if (!response.ok) throw await parseError(response);

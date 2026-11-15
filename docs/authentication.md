@@ -118,7 +118,8 @@ can only act on the signed-in account. Settings → Account exposes them.
 
 **`GET /api/auth/export`** returns `pbj-account-export-v1` as a download attachment: the
 account identity, profile, wallet, subscription, credit requests, credit transactions, AI
-usage events, daily usage and every `vault_records` row. The journal is included only as the
+usage events, daily usage, billing customer aliases, legacy credit imports and every
+`vault_records` row. The journal is included only as the
 ciphertext the server stores — the export cannot decrypt it, and the endpoint never returns
 a password hash, salt, verifier, Supabase token, service-role key or another account's rows.
 The legacy store exports the account record without its `authHash`.
@@ -126,7 +127,15 @@ The legacy store exports the account record without its `authHash`.
 **`POST /api/auth/sign-out-everywhere`** records a per-user revocation cutoff and calls
 Supabase logout with `scope=global`. Every session issued at or before the cutoff is rejected
 by `resolveSupabaseSession`, including the one that made the request, and the cookie is
-cleared. On the legacy path every stored session for the account is deleted.
+cleared. A session minted immediately afterwards is dated one millisecond past the cutoff, so
+it is never rejected by the sign-out it followed. On the legacy path every stored session for
+the account is deleted.
+
+**`POST /api/auth/change-password`** requires the current password, a new password of at least
+eight characters and a matching confirmation. It proves the old password through Supabase
+before the service role sets the new one, then revokes every session for the account and
+issues a fresh cookie to the caller. So a stolen cookie alone cannot change the password or
+lock the owner out, and other devices are signed out. The journal password is not touched.
 
 **`DELETE /api/auth/account`** requires the body `{ "confirm": "DELETE" }` (exact case, not
 a boolean). It deletes the Supabase user with the service role, which cascades to profile,

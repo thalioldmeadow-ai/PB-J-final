@@ -149,9 +149,16 @@ const candidates = users
 let accountA: Account | undefined;
 let accountB: Account | undefined;
 
-if (wantedA && wantedB) {
-  accountA = byEmail(wantedA);
-  accountB = byEmail(wantedB);
+if (wantedA || wantedB) {
+  // Never mix a named account with a positional one: a new fixture would
+  // otherwise shift the other slot and make the labels lie.
+  accountA = wantedA ? byEmail(wantedA) : undefined;
+  accountB = wantedB ? byEmail(wantedB) : undefined;
+  const remaining = candidates.filter(
+    (user) => user.email !== accountA?.email && user.email !== accountB?.email,
+  );
+  if (!accountA) accountA = remaining.shift();
+  if (!accountB) accountB = remaining.shift();
 } else if (candidates.length >= 2) {
   accountA = candidates[0];
   accountB = candidates[1];
@@ -573,12 +580,20 @@ const ordinaryDb = aIsAdmin ? bDb : aDb;
 const adminNoAuth = await http("/api/ai/admin/overview");
 const adminWithA = await http("/api/ai/admin/overview", { headers: { authorization: `Bearer ${tokenA}` } });
 const adminWithB = await http("/api/ai/admin/overview", { headers: { authorization: `Bearer ${tokenB}` } });
+
+// A minted session is password-level (AAL1). An enrolled administrator is now
+// refused with mfa_required, which is enforcement rather than a failure.
+const adminSessionAccepted = (result: { status: number; body: any }) =>
+  result.status === 200 ||
+  (result.status === 403 &&
+    ["mfa_required", "mfa_enrollment_required"].includes(String(result.body?.code || "")));
+
 note(
   "admin",
   "Admin API denies anonymous and non-administrator sessions",
   adminNoAuth.status === 401 &&
-    (aIsAdmin ? adminWithA.status === 200 : [401, 403].includes(adminWithA.status)) &&
-    (bIsAdmin ? adminWithB.status === 200 : [401, 403].includes(adminWithB.status))
+    (aIsAdmin ? adminSessionAccepted(adminWithA) : [401, 403].includes(adminWithA.status)) &&
+    (bIsAdmin ? adminSessionAccepted(adminWithB) : [401, 403].includes(adminWithB.status))
     ? "PASS"
     : "FAIL",
   `anonymous -> ${adminNoAuth.status} ${adminNoAuth.body?.code || ""}; A -> ${adminWithA.status} ${

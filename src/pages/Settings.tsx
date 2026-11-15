@@ -34,10 +34,17 @@ const Settings: React.FC = () => {
     user,
     signOut,
     loading: authLoading,
+    changePassword,
     exportData,
     signOutEverywhere,
     deleteAccountForever,
   } = useAuth();
+  const [pwCurrent, setPwCurrent] = useState('');
+  const [pwNew, setPwNew] = useState('');
+  const [pwConfirm, setPwConfirm] = useState('');
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwNotice, setPwNotice] = useState<string | null>(null);
+  const [pwError, setPwError] = useState<string | null>(null);
   const [dataBusy, setDataBusy] = useState<'export' | 'everywhere' | 'delete' | null>(null);
   const [dataNotice, setDataNotice] = useState<string | null>(null);
   const [dataError, setDataError] = useState<string | null>(null);
@@ -65,6 +72,23 @@ const Settings: React.FC = () => {
       cancelled = true;
     };
   }, [user?.uid]);
+
+  const submitPasswordChange = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setPwBusy(true);
+    setPwError(null);
+    setPwNotice(null);
+    try {
+      setPwNotice(await changePassword(pwCurrent, pwNew, pwConfirm));
+      setPwCurrent('');
+      setPwNew('');
+      setPwConfirm('');
+    } catch (error) {
+      setPwError(error instanceof Error ? error.message : 'The password could not be changed.');
+    } finally {
+      setPwBusy(false);
+    }
+  };
 
   const downloadData = async () => {
     setDataBusy('export');
@@ -709,6 +733,49 @@ const Settings: React.FC = () => {
             entry. Your account password and journal password are separate: resetting the account
             password does not re-encrypt or recover an existing local journal.
           </p>
+
+          <form onSubmit={submitPasswordChange} className="border-t border-border pt-3 space-y-2">
+            <h3 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+              Password
+            </h3>
+            <p className="text-[10px] leading-relaxed text-muted-foreground">
+              Changing your account password signs out every other device. Your journal password is
+              separate and is not changed here.
+            </p>
+            <input
+              type="password"
+              value={pwCurrent}
+              onChange={(event) => setPwCurrent(event.target.value)}
+              autoComplete="current-password"
+              placeholder="Current password"
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground outline-none focus:border-primary"
+            />
+            <input
+              type="password"
+              value={pwNew}
+              onChange={(event) => setPwNew(event.target.value)}
+              autoComplete="new-password"
+              placeholder="New password (at least 8 characters)"
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground outline-none focus:border-primary"
+            />
+            <input
+              type="password"
+              value={pwConfirm}
+              onChange={(event) => setPwConfirm(event.target.value)}
+              autoComplete="new-password"
+              placeholder="Repeat new password"
+              className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground outline-none focus:border-primary"
+            />
+            <button
+              type="submit"
+              disabled={pwBusy || !pwCurrent || pwNew.length < 8 || pwNew !== pwConfirm}
+              className="rounded-lg bg-primary px-3 py-2 text-[10px] font-black uppercase tracking-wider text-primary-foreground disabled:opacity-40"
+            >
+              {pwBusy ? 'Updating…' : 'Change password'}
+            </button>
+            {pwNotice && <p className="text-[10px] text-emerald-700">{pwNotice}</p>}
+            {pwError && <p className="text-[10px] text-rose-600">{pwError}</p>}
+          </form>
 
           <div className="border-t border-border pt-2 space-y-1">
             <Link to="/about" className="w-full flex items-center justify-between py-2 text-xs font-medium text-muted-foreground hover:text-foreground">

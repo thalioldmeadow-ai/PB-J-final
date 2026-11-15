@@ -567,7 +567,10 @@ const sessionPayload = (tokens: SupabaseTokens, user: SupabaseUser): SessionCook
   v: 1,
   kind: "session",
   sessionId: randomUUID(),
-  issuedAt: Date.now(),
+  // Revocation compares whole milliseconds. A session minted immediately after
+  // "sign out everywhere" must not inherit the cutoff of the session it
+  // replaces, so it is dated strictly after the account's current cutoff.
+  issuedAt: Math.max(Date.now(), Number(readRevocations().users[user.id] || 0) + 1),
   userId: user.id,
   email: user.email,
   name: user.name,
@@ -974,8 +977,18 @@ export const supabaseAccountExport = async (user: {
   emailVerified?: boolean;
 }): Promise<Record<string, unknown>> => {
   const id = encodeURIComponent(user.id);
-  const [profiles, subscriptions, wallets, transactions, requests, usage, usageDaily, vault] =
-    await Promise.all([
+  const [
+    profiles,
+    subscriptions,
+    wallets,
+    transactions,
+    requests,
+    usage,
+    usageDaily,
+    vault,
+    billingAliases,
+    legacyImports,
+  ] = await Promise.all([
       select(`/rest/v1/profiles?id=eq.${id}&select=id,display_name,created_at,updated_at`),
       select(
         `/rest/v1/subscriptions?user_id=eq.${id}&select=plan,status,environment,purchased_at,expires_at,grace_period_ends_at,cancel_at_period_end,created_at,updated_at`,
@@ -998,6 +1011,10 @@ export const supabaseAccountExport = async (user: {
       select(
         `/rest/v1/vault_records?user_id=eq.${id}&select=collection,record_id,ciphertext,revision,deleted_at,client_updated_at,created_at,updated_at&order=created_at.asc`,
       ),
+      select(`/rest/v1/billing_customer_aliases?user_id=eq.${id}&select=alias,source,created_at`),
+      select(
+        `/rest/v1/legacy_credit_imports?user_id=eq.${id}&select=source_balance,imported_balance,source_allocated,source_plan,source_history_count,metadata,imported_at`,
+      ),
     ]);
 
   return {
@@ -1017,6 +1034,8 @@ export const supabaseAccountExport = async (user: {
     creditRequests: requests,
     aiUsageEvents: usage,
     aiUsageDaily: usageDaily,
+    billingAliases,
+    legacyCreditImports: legacyImports,
     vaultRecords: {
       note: "Ciphertext only. Entries are decrypted on the device with the journal password and cannot be read from this export.",
       records: vault,
@@ -1059,6 +1078,31 @@ export const deleteSupabaseAccount = async (userId: string): Promise<void> => {
       "account_deletion_failed",
     );
   }
+};
+
+/** Sets a new password with the service role, after the caller proved the old one. */
+export const setSupabasePassword = async (userId: string, password: string): Promise<void> => {
+  if (!isUuid(userId)) {
+    throw new SupabaseAuthError("Account not found.", 404, "account_not_found");
+  }
+  const response = await serviceRequest(`/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ password }),
+  });
+  if (response.status >= 200 && response.status < 300) return;
+  const message = upstreamMessage(response.body).toLowerCase();
+  if (message.includes("password")) {
+    throw new SupabaseAuthError(
+      "That new password is not accepted. Use a longer one.",
+      400,
+      "weak_password",
+    );
+  }
+  throw new SupabaseAuthError(
+    "Your password could not be changed right now. Try again shortly.",
+    503,
+    "password_change_failed",
+  );
 };
 
 /** Revokes every session for this account, on this device and any other. */

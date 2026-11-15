@@ -274,3 +274,62 @@ redirect allow list and the verification links both derive from it, and a mismat
 delivered link point at the wrong host. The local `.env` currently sets `127.0.0.1:3100`; a
 dev server started on another port must have `APP_ORIGIN` set to that origin before verification
 is enabled.
+
+## Hosted lifecycle verification (15 Nov 2026)
+
+`npm run accounts:lifecycle` creates two administratively confirmed disposable accounts (the
+app's own signup now returns 503 because confirmation email is required but SMTP is not
+configured), seeds vault, ledger, usage and billing rows for each, and exercises the lifecycle.
+Result: **40 passed, 0 failed**; both fixtures were deleted and the project returned to its two
+real accounts.
+
+| Area | Verified | Evidence |
+|---|---|---|
+| Export | 200 attachment, valid `pbj-account-export-v1` JSON, own account only | counts matched the database for profile, wallet, subscription, ledger, usage, vault, billing aliases and legacy imports |
+| Export safety | No other account, no service key, anon key, password or JWT | serialised payload searched for each |
+| Deletion | Confirmation required; refused deletion left the account intact | `400 confirmation_required`, then 200 |
+| Deletion completeness | Auth user gone; 12 user-owned tables at 0 rows | profiles, wallets, subscriptions, credit requests/transactions, usage events/daily, spend reservations, vault, aliases, legacy imports, admin_users |
+| Audit | Evidence preserved, reference redacted, one tombstone | probe row kept action/metadata/success, `target_user_id` nulled; total +1 |
+| Deleted identity | Dead cookie 401, login 401, other account untouched | sessions and credentials refused |
+| Sessions | Persistence, tampered cookie 401, sign-out-everywhere revoked both sessions | two 200s then two 401s |
+| Cutoff edge | A session minted immediately after revocation works | login 200 and `/me` 200 with no delay |
+| Password change | Current password required, old password and old session rejected, caller stays signed in | 200, old login 401, new login 200, pre-change cookie 401 |
+| Logout | `/me` and `/export` both 401 afterwards | direct API access refused |
+| Expired session | NOT TESTED hosted: a 1-hour token cannot be forced to expire; covered by the mocked short-lived refresh test | — |
+
+### RLS and storage matrix
+
+`npm run security:rls-catalog`: 20 public tables, all `relrowsecurity=true`, 14 policies exactly
+matching the migrations, no anon table privilege, no authenticated write grant on financial
+tables, 10 sensitive routines service-role only. `npm run accounts:rls`: **40/40** with Account A
+(administrator) and Account B (ordinary); an AAL1 administrator session is now correctly refused
+`403 mfa_required`.
+
+| Table | Ownership | Policy / access |
+|---|---|---|
+| profiles | `auth.users.id` | own-row SELECT, own-row UPDATE (`auth.uid()`) |
+| wallets | `user_id` | own-row SELECT only; writes via service-role RPCs |
+| subscriptions | `user_id` | own-row SELECT only |
+| credit_requests | `user_id` | own-row SELECT only; writes via RPCs |
+| credit_transactions | `user_id` | own-row SELECT only |
+| ai_usage_events / ai_usage_daily | `user_id` | own-row SELECT only |
+| vault_records | `user_id` | own-row SELECT/INSERT/UPDATE/DELETE |
+| credit_actions / credit_plans | reference data | read-only for authenticated |
+| admin_audit_log, admin_users, ai_settings, ai_safety_daily, ai_spend_counters, ai_spend_rejections, ai_spend_reservations, billing_customer_aliases, legacy_credit_imports, revenuecat_events | server-owned | RLS on, no policy and no authenticated/anon grant; service role only |
+
+Storage: `listBuckets()` returns none. Journal entries are stored only as ciphertext in
+`vault_records` (own-row policies), so there are no private Storage objects to protect today.
+
+### Settings → Account browser review
+
+Signed in with a disposable confirmed account on the running app: the Account card shows the
+display name, email, verified and encrypted badges; the password form exposes current, new and
+confirm fields with the button disabled until the inputs are valid; "Download my data" issued
+`GET /api/auth/export` 200 and showed "Your account data was downloaded."; the delete panel
+required the typed word DELETE before enabling, and completing it deleted the hosted account,
+returned the app to onboarding, and left `profiles=2` and `admin_users=1`.
+
+Remaining gaps: no in-app way to resend a verification email once signed in (the sign-in screen
+and status page cover it), and the "Verified account" badge is static — acceptable while every
+account must be confirmed to sign in, but it must read real state if unverified sessions are
+ever allowed.

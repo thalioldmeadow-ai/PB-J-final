@@ -94,3 +94,17 @@ npm run build
 
 The production deployment itself remains blocked on choosing a Node host and supplying its
 secrets, DNS, TLS and Supabase callback settings.
+
+## Hosting audit (15 Nov 2026)
+
+| Item | Finding |
+|---|---|
+| Frontend hosting | Vite build in `dist/` (5 asset files plus `index.html`/`404.html`); no static host is configured, and a static host alone cannot run the API. |
+| Backend hosting | `dist/server.cjs` (Express, ~375 KB) started with `node dist/server.cjs`; verified locally on an alternate port. No host, container definition, process manager or PaaS manifest exists in the repository. |
+| Supabase connection | Hosted project reachable over HTTPS; server-only service-role use; `SUPABASE_URL`, anon key and service key are read from the environment. |
+| Environment variables | Server: `NODE_ENV`, `PORT`, `APP_ORIGIN`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_AUTH_ENABLED`, `ADMIN_MFA_REQUIRED` (optional), AI provider keys if enabled. Browser-visible: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_REVENUECAT_WEB_API_KEY` — all public by design. No `VITE_` secret holds a service key. |
+| Secret management | `.env` is git-ignored; production must use the host's secret store. `RESEND_API_KEY` is absent because email is not configured. |
+| Build and deploy | `npm ci` → `npm run build` → `npm start`; no CI workflow, no deployment pipeline, no artifact published. |
+| Required production URLs | Public origin in `APP_ORIGIN`; that origin plus `/api/auth/callback` in Supabase's redirect allow list; Site URL set to the same origin. `APP_ORIGIN` must match the port the process actually binds (`PORT`), or verification and reset links point at the wrong host. |
+| Security headers | CSP, frame denial, `nosniff`, referrer and permissions policies verified from the production bundle. HSTS is now emitted for HTTPS requests (`max-age=31536000; includeSubDomains`) and deliberately not over plain HTTP. |
+| Missing configuration | Hosting provider, DNS, TLS certificate, persistent filesystem for `data/` (revocation store), secret injection, SMTP/Resend, and an uptime/health check against `/api/auth/config`. |
