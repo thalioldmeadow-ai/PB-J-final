@@ -1307,11 +1307,17 @@ router.all("*", (_req: Request, res: Response) => {
 router.use((error: any, _req: Request, res: Response, _next: NextFunction) => {
   if (error instanceof AdminAuthError) {
     const message =
-      error.status === 403
-        ? "Administrator access is required."
-        : error.status === 503
-          ? "Administrator access is not configured on this server."
-          : "Administrator authentication is required.";
+      error.message === "mfa_required"
+        ? "Two-factor authentication is required for this administrator account."
+        : error.message === "mfa_enrollment_required"
+          ? "Set up two-factor authentication before using the administrator dashboard."
+          : error.message === "supabase_mfa_state_unavailable"
+            ? "Two-factor authentication status could not be checked. Try again."
+            : error.status === 403
+              ? "Administrator access is required."
+              : error.status === 503
+                ? "Administrator access is not configured on this server."
+                : "Administrator authentication is required.";
     return res.status(error.status).json({ error: message, code: error.message });
   }
   const status = error?.status === 413 ? 413 : 400;

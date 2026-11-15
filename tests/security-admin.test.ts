@@ -194,6 +194,15 @@ try {
       });
     }
 
+    if (url.includes("/auth/v1/admin/users/")) {
+      // MFA state lookup: this suite's administrator has no verified factor,
+      // so the dashboard stays usable without a second factor.
+      return new Response(JSON.stringify({ id: adminId, factors: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     if (url.includes("/rest/v1/admin_users")) {
       const rows = url.includes(encodeURIComponent(adminId)) ? [{ user_id: adminId }] : [];
       return new Response(JSON.stringify(rows), {

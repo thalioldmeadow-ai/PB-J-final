@@ -43,7 +43,9 @@
     "credits:migration:test": "tsx tests/legacy-credit-migration.test.ts",
     "supabase:concurrency:test": "tsx tests/supabase-concurrency.test.ts",
     "supabase:concurrency:local": "node scripts/supabase-local-concurrency.mjs",
-    "ai:admin:monitoring:test": "tsx tests/ai-activity-monitoring.test.ts"
+    "ai:admin:monitoring:test": "tsx tests/ai-activity-monitoring.test.ts",
+    "ai:admin:mfa:test": "tsx tests/ai-admin-mfa.test.ts",
+    "admin:mfa:recovery": "tsx scripts/admin-mfa-recovery.ts"
   },
   "dependencies": {
     "@revenuecat/purchases-js": "^1.74.0",

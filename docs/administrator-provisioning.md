@@ -1,5 +1,40 @@
 # Permanent administrator provisioning
 
+## Two-factor authentication (15 Nov 2026)
+
+Administrators use an authenticator app (Supabase Auth TOTP). The dashboard prompts for enrollment
+on first sign-in, then asks for a 6-digit code on each new password sign-in. The QR code and manual
+secret are shown once in the browser and are never stored by the app or written to logs.
+
+**Enforcement is server-side.** For every administrator request the API:
+
+1. verifies the Supabase access token with Supabase Auth (signature, expiry, subject),
+2. checks `admin_users` with the service role — the only source of administrator rights,
+3. counts that user's *verified* TOTP factors with the service role and refuses an AAL1 session
+   with `403 mfa_required` when one exists.
+
+An unknown factor state fails closed (`503 supabase_mfa_state_unavailable`), never as "no factors".
+Completing MFA cannot grant administrator access: an ordinary account at AAL2 still gets
+`403 administrator_required`.
+
+**Rollout order (avoids locking the administrator out):** enrollment is optional until
+`ADMIN_MFA_REQUIRED=true` is set. Leave it unset while enrolling and testing recovery; set it once
+the administrator has a verified factor. An administrator who has enrolled is held to AAL2
+immediately, whatever the flag says.
+
+**Lost authenticator — recovery:** an operator with the service-role credential runs
+
+```
+npm run admin:mfa:recovery -- --email <administrator address> --list
+npm run admin:mfa:recovery -- --email <administrator address> --confirm=remove-mfa
+```
+
+The script refuses any account that is not in `admin_users`, prints only the email, user id and
+factor ids, and removes that account's TOTP factors so the password sign-in can enroll again. It is
+not a bypass: it requires the same server credential needed to add an administrator, it targets one
+account, and every subsequent dashboard request still needs a fresh AAL2 session. There is no shared
+recovery password and no replacement for the retired `AI_ADMIN_TOKEN`.
+
 ## Dashboard sign-in (14 Nov 2026)
 
 The dashboard now signs administrators in with their normal Supabase account: email and password

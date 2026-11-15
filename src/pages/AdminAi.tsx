@@ -1,4 +1,5 @@
 import { adminAuthConfigured, currentAdminSession, onAdminSessionChange, signInAdmin, signOutAdmin } from '../lib/adminSupabase';
+import { AdminMfaGate } from '../components/AdminMfaGate';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -220,6 +221,7 @@ const AdminAi: React.FC = () => {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+  const [mfaReason, setMfaReason] = useState<string | null>(null);
 
   // Restore an existing Supabase session and follow sign-out/expiry. The server
   // still verifies every request and checks admin_users; this only supplies the
@@ -678,6 +680,11 @@ const AdminAi: React.FC = () => {
         setOverview(null);
         if (adminError?.code === 'admin_not_configured') {
           setSetupNeeded(true);
+          setError(null);
+        } else if (adminError?.code === 'mfa_required' || adminError?.code === 'mfa_enrollment_required') {
+          // The server refused the session's assurance level. Keep the password
+          // session so the authenticator step can raise it to AAL2.
+          setMfaReason(adminError.code);
           setError(null);
         } else if (adminError?.status === 401) {
           // The session was rejected (expired or revoked): drop it entirely so
@@ -1157,6 +1164,26 @@ const AdminAi: React.FC = () => {
             <p className="text-[10px] text-muted-foreground">Administrators only</p>
           </div>
         </div>
+
+        {mfaReason && (
+          <AdminMfaGate
+            reason={mfaReason}
+            onVerified={async () => {
+              const session = await currentAdminSession();
+              if (!session?.access_token) {
+                setMfaReason(null);
+                return;
+              }
+              setMfaReason(null);
+              setSignedInEmail(session.user.email ?? null);
+              await load(session.access_token);
+            }}
+            onCancel={() => {
+              setMfaReason(null);
+              void signOut();
+            }}
+          />
+        )}
 
         <form onSubmit={submitAdminSignIn} className="p-4 rounded-2xl bg-card border border-border shadow-sm space-y-3">
           <h2 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
