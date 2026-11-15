@@ -9,6 +9,15 @@ sign-out or expiry. Every request carries the Supabase access token, and the ser
 it and checks `admin_users` itself. Ordinary accounts sign in yet get 403; anonymous visitors get
 401. No shared token exists, and the service-role key never reaches the browser.
 
+The dashboard is reached at `/#/admin/ai` (the app uses `HashRouter`). It is not behind the
+journal onboarding gate, so an anonymous browser sees the administrator sign-in form and gets
+401 from the API; ordinary accounts sign in successfully and are refused with 403.
+
+**Test-only monitoring source:** `loadAdminActivityMonitoring` honours
+`AI_MONITORING_SOURCE=local` only when `NODE_ENV === "test"`, so the monitoring suite can
+aggregate its local ledger while the shared auth stub configures Supabase. Production runs with
+`NODE_ENV=production` and cannot satisfy the condition; there is no request-controlled switch.
+
 **Emergency administrator recovery without a token:** promote an existing confirmed account with
 `npm run admin:provision -- --apply --email <address>`; if the only administrator is locked out,
 promote another existing account the same way. Only someone with database or service-role access

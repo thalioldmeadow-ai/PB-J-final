@@ -63,6 +63,12 @@ function AppContent() {
   if (path === '/cookies') return <CookiePolicy />;
   if (path === '/about') return <About />;
 
+  // The administrator dashboard is gated by its own Supabase sign-in, verified
+  // server-side against admin_users. It deliberately sits outside the product
+  // onboarding gate so an anonymous visitor reaches its sign-in screen and
+  // ordinary accounts are refused by the API rather than by the journal gate.
+  if (path === '/admin/ai') return <AdminAi />;
+
   if (loading) {
     return (
       <div className="fixed inset-0 bg-background  flex flex-col items-center justify-center gap-3">

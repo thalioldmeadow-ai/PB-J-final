@@ -236,7 +236,11 @@ const AdminAi: React.FC = () => {
       if (!session) {
         setToken('');
         setOverview(null);
+        return;
       }
+      // Keep the token in state current so a background refresh is used by
+      // later requests instead of a credential that has just expired.
+      setToken(session.access_token);
     });
     return () => {
       cancelled = true;
@@ -676,6 +680,10 @@ const AdminAi: React.FC = () => {
           setSetupNeeded(true);
           setError(null);
         } else if (adminError?.status === 401) {
+          // The session was rejected (expired or revoked): drop it entirely so
+          // the next load cannot reuse a stale credential.
+          void signOutAdmin();
+          setSignedInEmail(null);
           setToken('');
           setError(adminError.message);
         } else {

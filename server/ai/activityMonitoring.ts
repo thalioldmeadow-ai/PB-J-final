@@ -1161,6 +1161,14 @@ export async function loadAdminActivityMonitoring(
   query: AdminActivityMonitoringQuery,
 ): Promise<AdminActivityMonitoring> {
   const range = resolveAnalyticsRange(query.preset, query.from, query.to);
+  // Test-only escape hatch. The monitoring suite runs against the local ledger
+  // while the shared admin-auth stub configures Supabase, so the Supabase source
+  // would otherwise be selected with no data. Production runs with
+  // NODE_ENV=production and can never satisfy this condition; there is no
+  // request-driven or user-controlled way to choose the source.
+  if (process.env.NODE_ENV === "test" && process.env.AI_MONITORING_SOURCE === "local") {
+    return loadLocalMonitoring(range, query);
+  }
   try {
     return await loadSupabaseMonitoring(range, query);
   } catch (error) {

@@ -31,6 +31,10 @@ const check = (name: string, ok: boolean, detail?: unknown) => {
 const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "serene-monitoring-"));
 process.chdir(workdir);
 process.env.NODE_ENV = "test";
+// The shared admin-auth stub configures Supabase for authentication; this suite
+// aggregates its own local ledger, so it selects the local monitoring source
+// through the test-only switch in loadAdminActivityMonitoring.
+process.env.AI_MONITORING_SOURCE = "local";
 const ADMIN_TOKEN = installAdminAuthStub("monitoring-admin-token-123456");
 
 const usage = await import("../server/ai/usage");
