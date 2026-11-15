@@ -89,13 +89,21 @@ changing a balance, so a double-click or a retried request cannot apply a second
 
 ## Mandatory MFA rollout checklist
 
-Do **not** set `ADMIN_MFA_REQUIRED=true` until all of these are done:
+**Status: enabled 15 Nov 2026 with the owner's explicit approval.** Steps 1–4 below were completed
+and verified first (enrolled factor `77bc291e…`; AAL1 sessions refused `403 mfa_required`; the
+account holder confirmed a fresh login demands a code; the read-only recovery check listed exactly
+one verified factor). A password-only administrator session is now refused outright.
+
+The checklist that had to pass before enabling:
 
 1. The Gmail administrator has enrolled an authenticator and verified a code.
 2. AAL2 access is confirmed against the hosted Supabase project (dashboard data loads after the
    code is accepted).
 3. The administrator has signed out and completed a fresh password + code sign-in.
 4. `npm run admin:mfa:recovery -- --email <address> --list` has been reviewed and confirmed safe.
+
+**Rollback:** remove `ADMIN_MFA_REQUIRED` (or set it to `false`) and restart the process. No database
+or factor changes are involved; enrolled administrators keep needing AAL2 either way.
 
 Impact of enabling it: a password-only session is refused outright with
 `403 mfa_enrollment_required` until the account has a verified factor, so an unenrolled

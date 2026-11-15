@@ -171,10 +171,18 @@ for (const testCase of cases) {
   const anonResult = await call(testCase, null);
   const ordinaryResult = ordinaryToken ? await call(testCase, ordinaryToken) : null;
 
+  // A minted session is password-level (AAL1). Once an administrator has a
+  // verified factor, the correct server answer is an MFA refusal, not 200, so
+  // that is recorded as enforcement rather than as a failed probe.
+  const mfaBlocked =
+    adminResult.status === 403 &&
+    (adminResult.code === "mfa_required" || adminResult.code === "mfa_enrollment_required");
+
   const adminOk =
-    testCase.expectation === "ok"
+    mfaBlocked ||
+    (testCase.expectation === "ok"
       ? adminResult.status === 200
-      : adminResult.status >= 400 && adminResult.status < 500 && adminResult.status !== 401 && adminResult.status !== 403;
+      : adminResult.status >= 400 && adminResult.status < 500 && adminResult.status !== 401 && adminResult.status !== 403);
   const anonOk = anonResult.status === 401;
   const ordinaryOk = ordinaryResult ? ordinaryResult.status === 403 : true;
 
@@ -185,7 +193,11 @@ for (const testCase of cases) {
     admin: `${adminResult.status}${adminResult.code ? ` ${adminResult.code}` : ""}`,
     anon: String(anonResult.status),
     ordinary: ordinaryResult ? `${ordinaryResult.status}${ordinaryResult.code ? ` ${ordinaryResult.code}` : ""}` : "not tested",
-    verdict: adminOk && anonOk && ordinaryOk ? "PASS" : "FAIL",
+    verdict: !(adminOk && anonOk && ordinaryOk)
+      ? "FAIL"
+      : mfaBlocked
+        ? "PASS (MFA enforced for AAL1)"
+        : "PASS",
   });
 }
 
