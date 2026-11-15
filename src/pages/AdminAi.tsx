@@ -1,4 +1,4 @@
-import { adminAuthConfigured, currentAdminSession, onAdminSessionChange, signInAdmin, signOutAdmin } from '../lib/adminSupabase';
+import { adminAuthConfigured, currentAdminSession, listAdminFactors, onAdminSessionChange, signInAdmin, signOutAdmin } from '../lib/adminSupabase';
 import { AdminMfaGate } from '../components/AdminMfaGate';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -222,6 +222,29 @@ const AdminAi: React.FC = () => {
   const [authError, setAuthError] = useState<string | null>(null);
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [mfaReason, setMfaReason] = useState<string | null>(null);
+  const [mfaSetup, setMfaSetup] = useState(false);
+  const [hasMfaFactor, setHasMfaFactor] = useState<boolean | null>(null);
+
+  // Enrollment is voluntary until the operator turns on ADMIN_MFA_REQUIRED, so
+  // the dashboard needs its own status and entry point. A verified factor is
+  // read from this browser's session; the server keeps its own view.
+  useEffect(() => {
+    if (!token) {
+      setHasMfaFactor(null);
+      return;
+    }
+    let cancelled = false;
+    void listAdminFactors()
+      .then((list) => {
+        if (!cancelled) setHasMfaFactor(list.some((factor) => factor.status === 'verified'));
+      })
+      .catch(() => {
+        if (!cancelled) setHasMfaFactor(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, loading]);
 
   // Restore an existing Supabase session and follow sign-out/expiry. The server
   // still verifies every request and checks admin_users; this only supplies the
@@ -1150,6 +1173,41 @@ const AdminAi: React.FC = () => {
     }
   };
 
+  // Two-factor: the server's 403 sends an enrolled administrator here, and the
+  // security card opens the same panel for voluntary enrollment.
+  if (mfaReason || mfaSetup) {
+    return (
+      <div className="space-y-4 animate-in fade-in duration-300">
+        <div className="flex items-center gap-3">
+          <div className="p-2 rounded-full bg-primary/20 text-primary">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">Two-factor authentication</h1>
+            <p className="text-[10px] text-muted-foreground">Authenticator app required by the API</p>
+          </div>
+        </div>
+        <AdminMfaGate
+          reason={mfaReason ?? 'mfa_enrollment_required'}
+          onVerified={async () => {
+            const session = await currentAdminSession();
+            setMfaReason(null);
+            setMfaSetup(false);
+            setHasMfaFactor(true);
+            if (!session?.access_token) return;
+            setSignedInEmail(session.user.email ?? null);
+            await load(session.access_token);
+          }}
+          onCancel={() => {
+            setMfaReason(null);
+            setMfaSetup(false);
+            void signOut();
+          }}
+        />
+      </div>
+    );
+  }
+
   // The gate comes before any dashboard content: without a server-verified
   // token there is nothing to show and nothing to call.
   if (!overview) {
@@ -1164,26 +1222,6 @@ const AdminAi: React.FC = () => {
             <p className="text-[10px] text-muted-foreground">Administrators only</p>
           </div>
         </div>
-
-        {mfaReason && (
-          <AdminMfaGate
-            reason={mfaReason}
-            onVerified={async () => {
-              const session = await currentAdminSession();
-              if (!session?.access_token) {
-                setMfaReason(null);
-                return;
-              }
-              setMfaReason(null);
-              setSignedInEmail(session.user.email ?? null);
-              await load(session.access_token);
-            }}
-            onCancel={() => {
-              setMfaReason(null);
-              void signOut();
-            }}
-          />
-        )}
 
         <form onSubmit={submitAdminSignIn} className="p-4 rounded-2xl bg-card border border-border shadow-sm space-y-3">
           <h2 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
@@ -1282,6 +1320,36 @@ const AdminAi: React.FC = () => {
           className="p-2 rounded-full border border-border text-muted-foreground hover:text-rose-600"
         >
           <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div
+        className={cn(
+          'p-3 rounded-2xl border flex items-start gap-2.5',
+          hasMfaFactor ? 'bg-card border-border' : 'bg-amber-50 border-amber-200',
+        )}
+      >
+        <ShieldCheck
+          className={cn('w-4 h-4 shrink-0 mt-0.5', hasMfaFactor ? 'text-emerald-600' : 'text-amber-700')}
+        />
+        <div className="flex-1 min-w-0 space-y-1">
+          <p className="text-[10px] font-black uppercase tracking-widest">
+            {hasMfaFactor
+              ? 'Two-factor authentication is on'
+              : 'Two-factor authentication is not set up'}
+          </p>
+          <p className="text-[10px] leading-relaxed text-muted-foreground">
+            {hasMfaFactor
+              ? 'A 6-digit authenticator code is required at each new sign-in on this account.'
+              : 'Anyone with this account password can open this dashboard. Add an authenticator app to require a second step.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMfaSetup(true)}
+          className="shrink-0 px-3 py-2 rounded-xl border border-border text-[9px] font-black uppercase tracking-widest"
+        >
+          {hasMfaFactor ? 'Manage' : 'Set up'}
         </button>
       </div>
 
