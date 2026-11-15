@@ -126,8 +126,14 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
 
   app.disable("x-powered-by");
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     Object.entries(securityHeaders).forEach(([name, value]) => res.setHeader(name, value));
+    // Only over HTTPS: a browser that receives this over plain HTTP would pin
+    // the host and make a later HTTP-only development run unreachable.
+    const forwardedProto = req.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    if (isProduction && (req.secure || forwardedProto === "https")) {
+      res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    }
     // In dev, Vite rewrites module URLs whenever it re-optimises dependencies.
     // A revalidated 304 would hand the browser an old module graph, so nothing
     // from the dev server is cached at all.
