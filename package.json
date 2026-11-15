@@ -46,7 +46,8 @@
     "ai:admin:monitoring:test": "tsx tests/ai-activity-monitoring.test.ts",
     "ai:admin:mfa:test": "tsx tests/ai-admin-mfa.test.ts",
     "admin:mfa:recovery": "tsx scripts/admin-mfa-recovery.ts",
-    "ai:admin:settings:test": "tsx tests/ai-admin-settings-validation.test.ts"
+    "ai:admin:settings:test": "tsx tests/ai-admin-settings-validation.test.ts",
+    "accounts:registration": "tsx scripts/verify-registration.ts"
   },
   "dependencies": {
     "@revenuecat/purchases-js": "^1.74.0",

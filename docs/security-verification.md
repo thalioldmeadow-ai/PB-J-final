@@ -240,3 +240,37 @@ response; deletion wipes the local vault only on the device that made the reques
 cannot reach another browser's storage); the revocation cutoff is compared in whole
 milliseconds, so a session minted in the same millisecond as the cutoff is also revoked.
 Hosted end-to-end execution of these three routes remains part of tracker 3.6.
+
+## Registration lifecycle, hosted (15 Nov 2026)
+
+`npm run accounts:registration` creates one disposable `pbj.stage7.*@example.com` account
+through the app's own `/api/auth/register` and deletes it at the end. Result: **22 passed, 0
+failed**.
+
+| Check | Evidence |
+|---|---|
+| Account created through Supabase Auth | App registration returned `201`; exactly one hosted user for the address |
+| Profile exactly once | `count(profiles)=1`, id equals the auth user id |
+| Wallet exactly once, starting credits once | `count(wallets)=1`, plan `free`, `balance=100`, `allocated=100` |
+| Free subscription exactly once | `count(subscriptions)=1`, `free`/`active`/`SANDBOX` |
+| No unearned ledger entry | `credit_transactions` for the user = 0 |
+| Client cannot set its own plan or balance | Registration body carrying `plan`, `credits`, `balance` still produced `free`/100 |
+| Duplicate registration | `202` generic response, no second profile or wallet, balance still 100 |
+| App session | `200`, `HttpOnly`, `SameSite=Strict`; `/api/auth/me` returned the same hosted id |
+| Logout | `200`; the same cookie then returned `401` |
+| User cannot manipulate its ledger | Wallet `UPDATE`, subscription `INSERT` and `create_profile_and_wallet` RPC all `42501`; wallet still `free`/100 |
+| Deletion cascade | `deleteUser` succeeded; profile, wallet and subscription rows all 0 |
+
+### Email verification: not verifiable on the hosted project yet
+
+The project reports `mailer_autoconfirm: true`: Supabase auto-confirms accounts and sends no
+verification email. The gate is implemented and covered locally (unverified login `403`, resend
+`202`, 10 resends accepted then `429`, invalid/replayed/already-verified links handled), but the
+hosted journey cannot be exercised until Confirm email, Resend SMTP and the token-hash
+templates are configured. That is an owner configuration step, not a code gap (tracker 3.4).
+
+Also note `APP_ORIGIN` must match the origin actually serving the app: the hosted project's
+redirect allow list and the verification links both derive from it, and a mismatch makes a
+delivered link point at the wrong host. The local `.env` currently sets `127.0.0.1:3100`; a
+dev server started on another port must have `APP_ORIGIN` set to that origin before verification
+is enabled.

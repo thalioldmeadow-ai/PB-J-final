@@ -183,8 +183,37 @@ by the app's account or AI routes.
 ## Verification status
 
 The Supabase HTTP adapter is tested against a mocked Supabase boundary in
-`npm run auth:supabase:test`; the database trigger, wallet, subscription and RLS behaviour
-is tested against embedded PostgreSQL in `npm run supabase:test` and
-`npm run security:test`. The hosted schema has been contacted read-only and the connection
-probe passes, but real email delivery, real Supabase redirect validation and hosted
-two-account role differences remain to be verified during staging.
+`npm run auth:supabase:test` (63/63, including the callback `redirect_to`, resend
+throttling and every invalid/expired/already-used link case). The database trigger, wallet,
+subscription and RLS behaviour is tested against embedded PostgreSQL in
+`npm run supabase:test` (28/28), `npm run security:test` (58/58) and
+`npm run accounts:deletion:test` (27/27).
+
+**Hosted run, 15 Nov 2026:** `npm run accounts:registration` created one disposable account
+through `/api/auth/register` and verified 22 facts against the real project, then deleted it.
+The account had exactly one Supabase user, profile, wallet (free, 100/100) and Free/SANDBOX
+subscription, no signup credit transaction, ignored browser-supplied plan/credit fields, and
+no new rows on duplicate registration. The app issued an HttpOnly `SameSite=Strict` session
+for that user, `/api/auth/me` identified the same id, logout succeeded and the old cookie was
+rejected. A real user JWT was refused with `42501` on wallet update, subscription insert and
+`create_profile_and_wallet`, leaving the balance untouched. Deletion cascaded to 0 rows.
+
+### Email verification is currently off on the hosted project
+
+`GET /auth/v1/settings` reports `mailer_autoconfirm: true`, so Supabase **auto-confirms every
+new account and sends no verification email**. The server-side gate is correct and tested, but
+there is no hosted unverified state to exercise, and the "verify your email" requirement is
+not in force in production yet. Enabling it needs owner action in the Supabase Dashboard:
+
+1. Authentication → Sign In / Providers → Email → enable **Confirm email**.
+2. Authentication → SMTP Settings → custom SMTP from Resend (`smtp.resend.com`, port `465`,
+   user `resend`, password = the Resend API key), with a verified From address.
+3. Replace the Confirm signup and Reset password templates with the token-hash links shown
+   above, so the session never arrives in a URL fragment.
+4. Add `<APP_ORIGIN>/api/auth/callback` to the redirect allow list, and make sure
+   `APP_ORIGIN` equals the origin the app is actually served from.
+5. Register one disposable account and complete a real delivered-email journey before
+   treating verification as live.
+
+No key belongs in chat or in the repository: the Resend API key goes into the Supabase
+Dashboard's SMTP settings, and the server keeps none.

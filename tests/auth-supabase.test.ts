@@ -89,6 +89,7 @@ const refreshTokens = new Map<string, string>();
 const verificationTokens = new Map<string, { userId: string; type: string; used: boolean }>();
 let rpcCalls = 0;
 let refreshCalls = 0;
+let lastSignupRedirect = "";
 let tokenCounter = 0;
 
 const nowIso = () => new Date().toISOString();
@@ -193,6 +194,7 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
   }
 
   if (url.pathname === "/auth/v1/signup") {
+    lastSignupRedirect = url.searchParams.get("redirect_to") || "";
     const email = String(body.email || "").toLowerCase();
     const password = String(body.password || "");
     if (usersByEmail.has(email)) return json(422, { msg: "User already registered" });
@@ -425,6 +427,7 @@ try {
     && subscriptions.get(ada.id)?.status === "active"
     && subscriptions.get(ada.id)?.environment === "SANDBOX", subscriptions.get(ada.id));
   check("registration never assigns an administrator", !fs.existsSync(path.join(workdir, "data", "auth.json")));
+  check("the verification email points at the server callback", lastSignupRedirect === `${base}/api/auth/callback`, lastSignupRedirect);
 
   response = await register("ada@example.test", "different password");
   check("duplicate registration is non-enumerating", response.status === 202
@@ -468,6 +471,20 @@ try {
     body: JSON.stringify({ email: "ada@example.test" }),
   });
   check("verification email can be resent", response.status === 202 && response.body?.ok === true, response.body);
+
+  // --- resend throttling --------------------------------------------------
+  const resendStatuses: number[] = [];
+  for (let attempt = 0; attempt < 11; attempt += 1) {
+    const limited = await call("/api/auth/resend-verification", {
+      method: "POST",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ email: "throttle@example.test" }),
+    });
+    resendStatuses.push(limited.status);
+  }
+  check("verification resend is throttled per address",
+    resendStatuses.slice(0, 10).every((status) => status === 202)
+    && resendStatuses[10] === 429, resendStatuses);
 
   // --- email confirmation and account load -------------------------------
   response = await confirm("ada@example.test");
