@@ -1,0 +1,50 @@
+# Render blueprint for PB&J.
+#
+# This file describes the intended service; it does not create or deploy one.
+# Creating the service happens only when the owner applies this blueprint in
+# Render (or creates the equivalent service by hand) after approval.
+#
+# Secrets use `sync: false`: Render prompts for them at creation time and they
+# stay out of git. Never replace these with literal values, and never copy a
+# development .env into Render wholesale.
+
+services:
+  - type: web
+    name: plan-believe-journal
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Pin the runtime rather than inheriting whatever Render defaults to.
+      - key: NODE_VERSION
+        value: "24"
+      # Must match the disk mount path below; production fails closed without it.
+      - key: DATA_DIR
+        value: /var/data
+      - key: ADMIN_MFA_REQUIRED
+        value: "true"
+      - key: SUPABASE_AUTH_ENABLED
+        value: "true"
+      # Public origin for cookies, verification links and same-origin checks,
+      # e.g. https://app.example.com. Fill in Render, not here.
+      - key: APP_ORIGIN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # Optional, only if the corresponding features are enabled:
+      # FREEBUFF_API_KEY, FREEBUFF_MODEL, OPENAI_API_KEY, HUGGINGFACE_API_KEY,
+      # HF_MODEL, REVENUECAT_SECRET_KEY, REVENUECAT_WEBHOOK_AUTH,
+      # VITE_REVENUECAT_WEB_API_KEY. Add them individually; never as a pasted
+      # .env file.
+    disk:
+      name: pbj-data
+      mountPath: /var/data
+      sizeGB: 1

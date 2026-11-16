@@ -17,12 +17,13 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID }
 import fs from "fs";
 import path from "path";
 import type { Request, Response as ExpressResponse } from "express";
+import { dataFile, ensureDataDir } from "./dataDir";
 
 const SESSION_COOKIE = "serene_session";
 const RESET_COOKIE = "serene_reset";
 const SESSION_DAYS = 30;
 const RESET_SECONDS = 15 * 60;
-const REVOCATION_FILE = path.join(process.cwd(), "data", "supabase-sessions.json");
+const REVOCATION_FILE = dataFile("supabase-sessions.json");
 const REFRESH_WINDOW_MS = 2 * 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -623,7 +624,7 @@ const writeRevocations = (store: RevocationStore): void => {
     if (Number(expires) <= now) delete store.sessions[key];
   }
   try {
-    fs.mkdirSync(path.dirname(REVOCATION_FILE), { recursive: true });
+    ensureDataDir();
     const temp = `${REVOCATION_FILE}.${process.pid}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(store), { mode: 0o600 });
     fs.renameSync(temp, REVOCATION_FILE);

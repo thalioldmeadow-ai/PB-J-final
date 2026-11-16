@@ -17,6 +17,7 @@
 import fs from "fs";
 import path from "path";
 import type { LegacyMigrationPlan, LegacyMigrationRow } from "../server/ai/legacyCreditMigration";
+import { dataFile } from "../server/dataDir";
 
 try {
   if (typeof process.loadEnvFile === "function") {
@@ -56,7 +57,7 @@ const sourceArgIndex = process.argv.indexOf("--file");
 const sourceFile =
   sourceArgIndex > -1 && process.argv[sourceArgIndex + 1]
     ? path.resolve(process.argv[sourceArgIndex + 1])
-    : path.join(process.cwd(), "data", "ai-credits.json");
+    : dataFile("ai-credits.json");
 
 const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 

@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { dataFile } from "../server/dataDir";
 
 try {
   if (typeof process.loadEnvFile === "function") {
@@ -654,7 +655,7 @@ record(
 );
 
 // JSON ledger must no longer be the source of truth for this account.
-const creditFile = path.join(process.cwd(), "data", "ai-credits.json");
+const creditFile = dataFile("ai-credits.json");
 let jsonAccounts: Record<string, any> = {};
 try {
   jsonAccounts = JSON.parse(fs.readFileSync(creditFile, "utf8")).accounts || {};

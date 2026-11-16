@@ -434,13 +434,30 @@ Full runbook: `docs/production-deployment.md`.
 |---|---|---|---|---|---|---|---|
 | 8.1 | 8 | Audit hosting dependencies | Complete | Critical | 3.20 | One Node process; static Vite bundle served by Express; Supabase over HTTPS; no uploads or Storage buckets; no background jobs or cron; local `data/` revocation store; optional AI/RevenueCat/Resend. | Re-check after any new dependency or file path. |
 | 8.2 | 8 | Compare hosting providers | Complete | High | 8.1 | Render, Railway, Fly.io and a managed VPS compared for Node fit, persistent disk, GitHub deploys, TLS, secrets, logs, rollback, scaling and cost (prices checked 15 Nov 2026). Serverless ruled out: no persistent filesystem and no shared limiter. | Owner picks the provider. |
-| 8.3 | 8 | Decide revocation-store approach | partial | Critical | 8.2 | File on a persistent disk is safe for a single instance (atomic writes, mode 0600, no tokens); a Supabase table is the path to multiple instances but needs a migration. Recommendation recorded, nothing migrated. | Approve disk-for-launch, or approve the Supabase migration. |
+| 8.3 | 8 | Decide revocation-store approach | Complete for launch | Critical | 8.2 | File on a persistent disk is safe for a single instance (atomic writes, mode 0600, no tokens); a Supabase table is the path to multiple instances but needs a migration. Recommendation recorded, nothing migrated. | Approve disk-for-launch, or approve the Supabase migration. |
 | 8.4 | 8 | Deployment preparation | Complete | High | 8.1 | `GET /api/health` (booleans only); production no longer reads `.env` without `ALLOW_LOCAL_ENV_FILE=true`; `.env.production.example` with placeholders; build/start commands, checklist, DNS/TLS plan and rollback recorded. | Execute the checklist once the host exists. |
 | 8.5 | 8 | Frontend/backend deployment model | Complete | High | 8.4 | Same-origin single service recommended: cookies and the same-origin guard depend on it; splitting would need CORS and a second CSP origin. Production bundle boots locally and answers the health and auth-config routes. | None unless a CDN split is later required. |
 | 8.6 | 8 | Domain/HTTPS plan | partial | Medium | 8.2 | Apex/`www` records, managed TLS, forced HTTPS, HSTS (implemented) and Supabase redirect URLs documented. Domain not purchased; no DNS exists. | Owner buys the domain and chooses the canonical origin. |
 | 8.7 | 8 | Production registration blocker | blocked | Critical | 3.4 | `mailer_autoconfirm=false` with no SMTP: `/api/auth/register` returns 503. Verification and auto-confirm were deliberately not changed. | Configure Resend SMTP and the token-hash templates, then verify one real signup. |
 
-**Stage 8 acceptance gap:** the plan is complete and verified locally; hosting, DNS and email remain owner decisions.
+### Stage 8.1 — Deployment readiness implementation
+
+Status: **implementation and tests complete; deployment NOT complete.** No Render service, domain,
+DNS, TLS or hosted Supabase setting was created or changed.
+
+| ID | Stage | Task | Status | Evidence | Remaining action |
+|---|---|---|---|---|---|
+| 8.1.1 | 8.1 | Shared `DATA_DIR` resolver | Complete | `server/dataDir.ts` resolves `DATA_DIR` or `<cwd>/data`; every runtime store (`supabase-sessions`, `auth`, `ai-credits`, `ai-usage`, `ai-settings*`, `admin-audit`) uses it; legacy credit importer default updated. | None. |
+| 8.1.2 | 8.1 | Startup validation and fail-closed storage | Complete | Production requires an absolute `DATA_DIR`; missing/relative/non-directory/read-only paths exit 1 with a reason; missing directories are created 0700 and write-probed; no temp fallback. | Mount `/var/data` when the service is created. |
+| 8.1.3 | 8.1 | Single-instance assumptions documented | Complete | Revocation, rate limits, usage ledger, credit balances, AI settings, audit fallback and caches listed in `docs/production-deployment.md` §4a, with what breaks at two instances. | Keep one instance; migrate before scaling. |
+| 8.1.4 | 8.1 | Render configuration | Complete | `render.yaml` (starter, `npm ci && npm run build`, `npm start`, `/api/health`, disk `/var/data` 1 GB, one instance, secrets `sync: false`); `DATA_DIR` and production variables in `.env.production.example`. | Owner creates the service/disk and fills secrets. |
+| 8.1.5 | 8.1 | DATA_DIR and restart tests | Complete | `npm run storage:test` 18/18: resolution, 0700 creation, file/read-only rejection, legacy session across restarts, revocation across restarts, 0600 files, no token in revocation file. | Re-run after storage changes. |
+| 8.1.6 | 8.1 | Production startup and routing checks | Complete | With full env: health `ok` (`dataDirConfigured=true`), `/`, SPA route and `/api/auth/config` 200, foreign origin 403, CSP/HSTS/frame/nosniff/referrer present; without/relative/file/read-only `DATA_DIR` exit 1; pre-seeded revocation file unchanged across restart. | Repeat on Render after deploy. |
+| 8.1.7 | 8.1 | Registration via Resend | blocked | `mailer_autoconfirm=false` + no SMTP → 503. Exact Resend/Supabase steps documented in `docs/production-deployment.md` §10; verification deliberately not weakened. | Configure SMTP + token-hash templates, then verify one real signup and reset. |
+
+**Stage 8 acceptance gap:** code and local verification are complete; creating the Render service,
+purchasing a domain, DNS/TLS, Supabase settings and email remain owner decisions, and deployment is
+not complete.
 
 ## 17. Maintenance rules for this tracker
 

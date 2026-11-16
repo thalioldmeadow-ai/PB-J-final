@@ -4,10 +4,13 @@
 recommended single-service Render architecture, persistent-disk/revocation analysis, DNS and TLS
 plan, environment template, checklist and rollback. Nothing there has been purchased or deployed.
 
-Two controls already exist for production: `GET /api/health` reports booleans only (auth
-configuration, Supabase reachability, `data/` writability) for the host or an uptime monitor, and a
-production process no longer reads `.env` unless `ALLOW_LOCAL_ENV_FILE=true` is set, so development
-credentials cannot leak into a deployment.
+Production controls already in place: `GET /api/health` reports booleans only (auth configuration,
+Supabase reachability, data-directory writability) for the host or an uptime monitor; a production
+process no longer reads `.env` unless `ALLOW_LOCAL_ENV_FILE=true` is set; and production requires an
+absolute, writable `DATA_DIR` (Render: `/var/data`) and refuses to start otherwise. Every persistent
+store resolves through `server/dataDir.ts`; development keeps the historical `<project>/data`
+default. `render.yaml` describes the intended Render service without creating it. Run
+`npm run storage:test` for the data-directory and restart-persistence checks.
 
 ## The static-hosting problem
 

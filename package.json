@@ -30,6 +30,7 @@
     "auth:test": "tsx tests/auth.test.ts",
     "auth:supabase:test": "tsx tests/auth-supabase.test.ts",
     "security:test": "tsx tests/security-admin.test.ts && tsx tests/security-rls.test.ts",
+    "storage:test": "tsx tests/data-dir.test.ts",
     "supabase:connection": "tsx scripts/supabase-connection.ts",
     "accounts:verify": "tsx scripts/verify-account-provisioning.ts",
     "accounts:rls": "tsx scripts/verify-two-account-rls.ts",

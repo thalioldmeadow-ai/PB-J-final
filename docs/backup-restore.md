@@ -35,7 +35,7 @@ The private archive contains:
 
 - `.env` (server configuration and credentials; never commit this file)
 - `data/auth.json`
-- `data/ai-credits.json`
+- `data/ai-credits.json` (inside `DATA_DIR` when that variable is set; Render: `/var/data`)
 - `data/ai-usage.json`
 - `browser-local-storage.json` (app-owned localStorage, including encrypted vault records)
 - `local-backups/phase1-20261103T234741Z/` (the previous local backup, 3 files)

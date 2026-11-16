@@ -19,7 +19,7 @@
 
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import fs from "fs";
-import path from "path";
+import { dataFile, ensureDataDir } from "../dataDir";
 
 export const CREDIT_ACTION_KEYS = [
   "simple_message",
@@ -239,8 +239,7 @@ const USER_KEY_PATTERN = /^[a-f0-9]{16,64}$/;
 const TOKEN_PATTERN = /^[a-f0-9]{64}$/;
 const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{8,80}$/;
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const FILE = path.join(DATA_DIR, "ai-credits.json");
+const FILE = dataFile("ai-credits.json");
 
 const defaultConfig = (): CreditConfig => ({
   actions: {
@@ -610,7 +609,7 @@ let cached: CreditStore | null = null;
 
 const persist = (store: CreditStore): void => {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    ensureDataDir();
     const temp = `${FILE}.${process.pid}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(store), { mode: 0o600 });
     fs.renameSync(temp, FILE);

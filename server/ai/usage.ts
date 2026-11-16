@@ -14,7 +14,7 @@
  */
 
 import fs from "fs";
-import path from "path";
+import { dataFile, ensureDataDir } from "../dataDir";
 import { BillingCurrency, ModelSpec, ProviderId, audPerCurrency } from "./config";
 
 export interface UsageTotals {
@@ -132,8 +132,7 @@ const emptySafety = (): SafetyCounters => ({
 const today = () => new Date().toISOString().slice(0, 10);
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const LEDGER_FILE = path.join(DATA_DIR, "ai-usage.json");
+const LEDGER_FILE = dataFile("ai-usage.json");
 
 const freshLedger = (): Ledger => ({
   day: today(),
@@ -340,7 +339,7 @@ const readLedger = (): Ledger => {
 
 const persist = (ledger: Ledger) => {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    ensureDataDir();
     fs.writeFileSync(LEDGER_FILE, JSON.stringify(ledger));
   } catch {
     // A read-only filesystem must not break the assistant; the ledger then

@@ -13,6 +13,7 @@
  */
 
 import express, { NextFunction, Request, Response } from "express";
+import { dataFile, ensureDataDir } from "./dataDir";
 import {
   createHash,
   randomBytes,
@@ -88,8 +89,7 @@ export class AuthError extends Error {
   }
 }
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const FILE = path.join(DATA_DIR, "auth.json");
+const FILE = dataFile("auth.json");
 const COOKIE_NAME = "serene_session";
 const SESSION_DAYS = 30;
 const MAX_ACCOUNTS = 10_000;
@@ -185,7 +185,7 @@ let cached: AuthStore | null = null;
 
 const persist = (store: AuthStore): void => {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    ensureDataDir();
     const temp = `${FILE}.${process.pid}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(store), { mode: 0o600 });
     fs.renameSync(temp, FILE);

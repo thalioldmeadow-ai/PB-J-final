@@ -8,7 +8,7 @@
  */
 
 import fs from "fs";
-import path from "path";
+import { dataFile, ensureDataDir } from "../dataDir";
 import type { AiLimits, ProviderId } from "./config";
 import { AI_FEATURES, type AiFeature } from "./features";
 
@@ -59,9 +59,8 @@ export interface AiOverrides {
   updatedAt?: string;
 }
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const FILE = path.join(DATA_DIR, "ai-settings.json");
-const HISTORY_FILE = path.join(DATA_DIR, "ai-settings-history.json");
+const FILE = dataFile("ai-settings.json");
+const HISTORY_FILE = dataFile("ai-settings-history.json");
 const MAX_SNAPSHOTS = 10;
 
 interface ConfigSnapshot {
@@ -256,7 +255,7 @@ const readHistory = (): ConfigHistory => {
 
 const writeHistory = (history: ConfigHistory): void => {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    ensureDataDir();
     const temp = `${HISTORY_FILE}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(history, null, 2), { mode: 0o600 });
     fs.renameSync(temp, HISTORY_FILE);
@@ -280,7 +279,7 @@ const appendSnapshot = (overrides: AiOverrides): void => {
 
 const writeOverrides = (next: AiOverrides): AiOverrides => {
   try {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    ensureDataDir();
     const temp = `${FILE}.tmp`;
     fs.writeFileSync(temp, JSON.stringify(next, null, 2), { mode: 0o600 });
     fs.renameSync(temp, FILE);

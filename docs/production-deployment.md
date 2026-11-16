@@ -1,8 +1,9 @@
 # Production hosting and deployment architecture
 
-Status: **proposed, not implemented.** No host has been purchased, no deployment was made and no
-hosted Supabase setting was changed. The app is unchanged apart from a health endpoint, production
-env-file isolation and documentation.
+Status: **Stage 8.1 preparation complete; deployment NOT complete.** No host has been purchased or
+created, no deployment was made and no hosted Supabase setting was changed. The provider-independent
+work is implemented: `DATA_DIR`, startup storage validation, production fail-closed checks, a health
+endpoint, a Render blueprint (`render.yaml`) and this runbook. See §12 for the exact boundary.
 
 ## 1. What the application actually needs
 
@@ -13,8 +14,9 @@ env-file isolation and documentation.
 | API | `/api/auth/*` (registration, login, logout, password, verification callback, export, deletion, sessions), `/api/ai/*` (chat, stream, wallet, credits, usage), `/api/ai/admin/*` (operator dashboard), `/api/billing/*` (RevenueCat webhook and sync). New: `GET /api/health`. |
 | Database / auth | Supabase (Postgres + GoTrue + PostgREST) over HTTPS with the anon key for auth calls and the service-role key server-side only. |
 | Sessions | Encrypted, `HttpOnly`, `SameSite=Strict` cookie; access/refresh tokens never reach the browser. |
-| Revocation store | `data/supabase-sessions.json` — a mode-0600 JSON file holding per-session and per-user revocation cutoffs. Read/written through an in-memory cache with atomic rename. |
-| Other local state | Legacy fallback files only: `data/auth.json`, `data/ai-credits.json`, `data/ai-usage.json`, `data/ai-settings*.json`; written when Supabase/legacy paths are used. `backups/` is operator-provided. |
+| Revocation store | `<DATA_DIR>/supabase-sessions.json` — a mode-0600 JSON file holding per-session and per-user revocation cutoffs. Read/written through an in-memory cache with atomic rename. |
+| Other local state | Legacy fallback files only: `<DATA_DIR>/auth.json`, `ai-credits.json`, `ai-usage.json`, `ai-settings*.json`, `admin-audit.json`; written when Supabase/legacy paths are used. `backups/` is operator-provided. |
+| Data directory | One shared resolver in `server/dataDir.ts`. `DATA_DIR` when set, otherwise `<cwd>/data` for development. Production requires an absolute `DATA_DIR`; the directory is created (mode 0700) and write-probed at startup or the process exits. |
 | File storage | **No user file uploads.** Journal and app data are ciphertext in `vault_records`; the browser keeps its own encrypted copy. No Supabase Storage bucket exists. |
 | Background jobs | None. No cron, queue or worker; rate limiting is in-memory. |
 | External services | Supabase (required); RevenueCat (sandbox, optional); Freebuff/OpenAI/Hugging Face (optional AI); Resend (planned email, not configured). |
@@ -66,19 +68,46 @@ is rebuilt on start. Whether it is *safe* depends on the hosting decision:
 
 | Option | Advantages | Disadvantages | Security implications |
 |---|---|---|---|
-| **A. Keep the JSON file on a persistent disk** (current code, recommended for launch) | No code change, no migration approval; atomic and already tested; fast | Tied to one instance, so no horizontal scaling; disk failure or accidental deletion invalidates outstanding sessions (users must sign in again — accounts are not lost); needs disk snapshots | File mode 0600; contains only session IDs and timestamps, no tokens; a stolen file cannot forge a cookie because cookies are AES-GCM sealed with the service-role-derived key |
+| **A. Keep the JSON file on a persistent disk** (implemented, recommended for launch) | `DATA_DIR` support is in place; no migration approval; atomic and already tested; fast | Tied to one instance, so no horizontal scaling; disk failure or accidental deletion invalidates outstanding sessions (users must sign in again — accounts are not lost); needs disk snapshots | File mode 0600; contains only session IDs and timestamps, no tokens; a stolen file cannot forge a cookie because cookies are AES-GCM sealed with the service-role-derived key |
 | **B. Supabase table for revocations** (recommended before scaling) | Shared across instances and survives host loss; auditable; no local disk needed | Requires a migration and approval; adds a network round-trip to every authenticated request; a Supabase outage must fail closed (reject sessions) or availability suffers | Service-role only, RLS on with no authenticated policy; store only session IDs, user IDs and cutoffs — never tokens |
 | **C. Managed volume without snapshots** | Simple | Same single-instance limit plus weaker recovery | Same as A, but with a real data-loss risk |
 
-**Recommendation:** launch with **A** on a persistent disk mounted at `/var/data`, and make the path
-configurable (`DATA_DIR`) so `data/` never sits inside the deploy directory that a git pull or
-redeploy replaces. Move to **B** before adding a second instance, enabling zero-downtime deploys
-across instances, or if the provider cannot guarantee disk durability. Neither change is made in
-this task.
+**Decision for launch:** **A**, on a Render persistent disk mounted at `/var/data` with
+`DATA_DIR=/var/data`. Every runtime store (`supabase-sessions.json`, `auth.json`, `ai-credits.json`,
+`ai-usage.json`, `ai-settings*.json`, `admin-audit.json`) resolves through the same shared
+`server/dataDir.ts`, so no file can accidentally land on the ephemeral deploy filesystem. Move to
+**B** before adding a second instance or if the provider cannot guarantee disk durability; do not
+migrate without approval.
 
-> Note: the current code resolves `data/` from `process.cwd()`. If the host's working directory is
-> replaced on deploy, the revocation file is lost. Either configure the provider so the deploy
-> directory itself is stable, or approve a small `DATA_DIR` change before launching.
+Startup behaviour:
+
+- Production **requires** an absolute `DATA_DIR` and exits 1 when it is missing or relative.
+- A missing directory is created with mode 0700; a write probe confirms the mount is writable.
+- A path that is a file, is read-only, or cannot be created exits 1 with the reason. There is **no**
+temporary-directory fallback.
+- Existing files are never moved, rewritten or deleted by this change; their contents and 0600
+permissions are preserved.
+
+## 4a. Single-instance assumptions
+
+The first deployment must run **one** Node instance. This is not a preference; the following state
+is process-local or single-filesystem:
+
+| State | Where it lives | What breaks with two instances |
+|---|---|---|
+| Session revocation | `<DATA_DIR>/supabase-sessions.json` + in-memory cache | Instance B keeps accepting a cookie that instance A revoked, and each instance overwrites the other's file if they share one disk; a disk cannot be attached to two Render instances. |
+| Rate limiting | In-memory counters in `server.ts` and the AI/billing routers | Effective limits double (or worse); per-minute windows are no longer global. |
+| AI usage ledger | `<DATA_DIR>/ai-usage.json` + cache | Daily/monthly spend totals and budgets diverge; last writer wins. |
+| AI credit balances | `<DATA_DIR>/ai-credits.json` + cache | Two processes can both reserve the same balance — a correctness bug, not just a metric skew. |
+| AI settings/history | `<DATA_DIR>/ai-settings*.json` + cache | Dashboard changes apply on only one instance. |
+| Admin audit fallback | `<DATA_DIR>/admin-audit.json` | Interleaved writes; Supabase mode is unaffected. |
+| AI reply cache | In-memory | Only a benign cache miss, but cost telemetry differs. |
+| Legacy account/session store | `<DATA_DIR>/auth.json` | Only relevant when Supabase is not configured; production fails closed instead. |
+
+Render's persistent disk attaches to exactly one service instance, and `render.yaml` therefore
+requests one instance. Scaling out requires the Supabase revocation migration **and** moving the
+counters/ledgers to shared storage; the AI credit store is the hardest of those and should be moved
+to Supabase before any scaling. Do not enable multiple instances before that work is approved.
 
 ## 4. Recommended architecture
 
@@ -88,7 +117,7 @@ this task.
 Browser ──HTTPS──▶ Render web service (Node 24, Express)
                     ├─ static dist/ assets + SPA fallback
                     ├─ /api/auth, /api/ai, /api/billing, /api/health
-                    ├─ data/ on a Render persistent disk (revocation store)
+                    ├─ DATA_DIR on a Render persistent disk (revocation store)
                     └─ outbound HTTPS ─▶ Supabase (Auth, Postgres/PostgREST)
                                        ─▶ RevenueCat / AI providers (optional)
 Supabase ──confirmation/reset emails──▶ Resend SMTP (not configured yet)
@@ -98,6 +127,26 @@ Serving frontend and backend together is correct here: the app relies on same-or
 same-origin check, the frontend is static, and the API is small. Splitting them onto two hosts would
 force CORS, third-party cookie settings and a second origin in the CSP for no benefit.
 
+`render.yaml` describes the service without creating it:
+
+| Setting | Value |
+|---|---|
+| Runtime / plan | Node, `starter` (0.5 CPU / 512 MB) |
+| Build | `npm ci && npm run build` |
+| Start | `npm start` (`node dist/server.cjs`) |
+| Health check | `/api/health` |
+| Disk | `pbj-data`, mount `/var/data`, 1 GB |
+| `DATA_DIR` | `/var/data` (must equal the mount path) |
+| `NODE_ENV` | `production` |
+| `NODE_VERSION` | `24` |
+| `ADMIN_MFA_REQUIRED` | `true` |
+| `SUPABASE_AUTH_ENABLED` | `true` |
+| Secrets (`sync: false`) | `APP_ORIGIN`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
+| Instances | exactly **1** (see §4a) |
+
+`PORT` is injected by Render; do not hardcode it. Add optional AI/RevenueCat variables one at a time
+in the dashboard, never as a pasted `.env`.
+
 Production build/start:
 
 ```bash
@@ -106,14 +155,20 @@ npm run build          # vite build + 404 copy + esbuild server bundle
 node dist/server.cjs   # "npm start"
 ```
 
-Verification already performed locally:
+Verification performed locally (Stage 8.1):
 
-- Production bundle boots on a spare port and answers `/api/auth/config` 200.
-- `GET /api/health` reports `{status, checks}` without secrets.
-- CSP, frame denial, nosniff, referrer policy present; HSTS sent for HTTPS/forwarded-HTTPS only.
-- Cookies: `HttpOnly`, `SameSite=Strict`, `Secure` when `NODE_ENV=production`.
-- Same-origin guard rejects foreign `Origin` headers; no CORS headers are ever emitted.
-- `npm run build` completes; `npm run lint` passes.
+- Production bundle boots only with the host environment: no env or missing Supabase values exit 1;
+  no `DATA_DIR`, a relative `DATA_DIR`, a file in place of the directory, or a read-only directory
+  each exit 1 with an explicit reason.
+- With `DATA_DIR` set: `/api/health` reports `status=ok`, `storageWritable=true`,
+  `dataDirConfigured=true`; `/`, a SPA route and `/api/auth/config` return 200.
+- CSP, frame denial, nosniff and referrer policy present; HSTS only when the request is HTTPS or
+  carries `X-Forwarded-Proto: https`.
+- Logout response shows `HttpOnly; SameSite=Strict; Max-Age=0; Secure` on both session cookies.
+- A foreign `Origin` gets 403; no CORS headers are ever emitted.
+- A pre-seeded revocation file survives restart byte-for-byte with mode 0600.
+- `npm run storage:test` 18/18, `npm run auth:test` 33/33, `npm run auth:supabase:test` 74/74,
+  `npm run security:test` 58/58; `npm run lint` and `npm run build` pass.
 
 ## 5. Domain, DNS and HTTPS
 
@@ -179,8 +234,10 @@ Before the first deploy:
 2. `NODE_ENV=production`, `PORT` (provider value), `APP_ORIGIN=https://<domain>` set in the host.
 3. Supabase server values set as secrets; `SUPABASE_AUTH_ENABLED=true`;
    `ADMIN_MFA_REQUIRED=true`.
-4. Persistent disk created and mounted; `data/` writable; free space monitored.
+4. Persistent disk created and mounted at `/var/data`; `DATA_DIR=/var/data`; disk writable and
+   free space monitored. The service will refuse to boot without an absolute writable `DATA_DIR`.
 5. Build command `npm ci && npm run build`; start command `npm start`; health path `/api/health`.
+   One instance only; no autoscaling.
 6. Supabase Site URL and `/api/auth/callback` redirect updated for the domain.
 7. HTTPS forced; certificate issued; HSTS observed on the HTTPS response.
 8. Deploy, then check: `/api/health` `status=ok`; sign-in page loads; administrator signs in with
@@ -221,16 +278,42 @@ only a fresh sign-in.
 `mailer_autoconfirm=false` and no SMTP is configured: Supabase cannot send confirmation email, so
 `POST /api/auth/register` returns 503 and **no new account can be created**. This is documented in
 `docs/security-verification.md` and tracker 3.4/3.6. Auto-confirm is deliberately **not** enabled
-and verification is not weakened. Registration stays broken until Resend SMTP plus the token-hash
-templates are configured and one real journey is verified.
+and verification is not weakened. Registration stays broken until all of the following are done and
+one real signup is verified end to end:
+
+1. Add the domain in Resend and publish the SPF and DKIM records it supplies (a sending subdomain
+   such as `mail.example.com` is preferred); add a DMARC record on the apex.
+2. Create a Resend API key restricted to sending, and keep it in a password manager — never in git,
+   chat, `.env.example` or the repository.
+3. Supabase dashboard → Authentication → Emails/SMTP: enable custom SMTP, host `smtp.resend.com`,
+   port `465` (TLS) or `587` (STARTTLS), username `resend`, password = the API key, sender
+   `no-reply@mail.example.com` (a verified domain), sender name `PB&J`.
+4. Authentication → URL configuration: Site URL `https://<domain>`, redirect allow list entry
+   `https://<domain>/api/auth/callback`, plus the localhost callback only for development.
+5. Replace the confirmation and recovery templates so they use the server's token-hash route, not
+   the default `{{ .ConfirmationURL }}`:
+   `{{ .SiteURL }}/api/auth/callback?token_hash={{ .TokenHash }}&type=email` for signup and
+   `...&type=recovery` for password reset. The route accepts `signup`, `email`, `recovery` and
+   `invite`.
+6. Keep `mailer_autoconfirm=false`. Do not enable auto-confirm to "make testing easier".
+7. Verify: register a real address, receive the email, follow the link, confirm the session, sign
+   in, sign out, and run a password reset. Record the result here and in the tracker; do not claim
+   verification or reset works from configuration alone.
 
 ## 11. Decisions needed from the owner
 
-1. Approve the host (recommended: Render) and the region.
-2. Buy the domain and confirm apex vs `www` as the canonical origin.
-3. Approve the persistent-disk approach, or a `DATA_DIR` change, or a migration of revocations to
-   Supabase before launch.
-4. Configure Resend SMTP and email templates to unblock registration.
-5. Decide whether a second instance (and therefore the Supabase revocation store) is needed at
-   launch — recommended: no.
+1. Approve creating the Render service from `render.yaml` and choose the region.
+2. Buy the domain and confirm apex vs `www` as the canonical origin (`APP_ORIGIN`).
+3. Approve creating the 1 GB persistent disk at `/var/data` (code and blueprint are ready).
+4. Configure Resend SMTP and the token-hash templates to unblock registration (§10).
+5. Confirm the single-instance launch; moving to a second instance requires the Supabase revocation
+   migration and shared credit/usage state, so it is out of scope for launch.
 6. Choose an error-reporting service, if any.
+
+## 12. Preparation complete vs deployment complete
+
+| | State |
+|---|---|
+| **Done (Stage 8.1)** | `DATA_DIR` support and startup validation; single-instance analysis; Render blueprint; production env template; health endpoint with storage/config checks; fail-closed production startup; local build/start, headers, routing, foreign-origin, storage-failure and restart tests; documentation. |
+| **Not done — needs approval** | Creating the Render service or disk; buying/configuring the domain; DNS and TLS; changing Supabase settings (Site URL, redirects, SMTP); applying any migration; enabling email; deploying. |
+| **Deployment is complete only when** | The service exists and is live on the domain over HTTPS, `/api/health` reports `ok` with `dataDirConfigured=true`, sign-in + MFA work, registration + confirmation + password reset pass end to end, and the persistent disk survives a redeploy with revocation data intact. |

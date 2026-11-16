@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { AdminActor } from "./adminAuth";
+import { dataFile, ensureDataDir } from "../dataDir";
 
 /**
  * Administrator audit records.
@@ -51,12 +52,8 @@ const MAX_ACTOR_LENGTH = 120;
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function dataDir(): string {
-  return path.join(process.cwd(), "data");
-}
-
 function auditFile(): string {
-  return path.join(dataDir(), "admin-audit.json");
+  return dataFile("admin-audit.json");
 }
 
 function supabaseUrl(): string {
@@ -147,8 +144,7 @@ async function recordInSupabase(record: AdminAuditRecord): Promise<boolean> {
 }
 
 function appendLocal(record: AdminAuditRecord): void {
-  const dir = dataDir();
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  ensureDataDir();
   const file = auditFile();
 
   let parsed: AuditFile = { version: 1, entries: [] };

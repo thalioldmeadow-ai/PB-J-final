@@ -1,39 +1,27 @@
 import express from "express";
-import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import aiRouter from "./server/ai/routes";
+import { DATA_DIR, prepareDataDir } from "./server/dataDir";
+import { isProductionRuntime, loadLocalEnv } from "./server/env";
 import adminRouter from "./server/ai/admin";
 import billingRouter from "./server/billing/routes";
 import authRouter from "./server/auth";
 
-const resolvedFilename = typeof __filename !== "undefined"
-  ? __filename
-  : fileURLToPath(import.meta.url);
-const resolvedDirname = typeof __dirname !== "undefined"
-  ? __dirname
-  : path.dirname(resolvedFilename);
+// Production is explicit NODE_ENV=production or the bundled dist/server.cjs.
+// The shared helper keeps this decision identical to the data-dir resolver.
+const isProduction = isProductionRuntime();
 
-// Detect production mode based on env or execution context (e.g., if compiled inside dist)
-const isProduction = process.env.NODE_ENV === "production" ||
-                     resolvedFilename.endsWith("server.cjs") ||
-                     resolvedDirname.endsWith("dist");
+// A development server reads .env; a production process uses only the host's
+// environment unless ALLOW_LOCAL_ENV_FILE=true explicitly opts into a local
+// smoke test. That stops a stray development file from supplying production
+// credentials. Supabase server values never reach the browser either way.
+loadLocalEnv();
 
-// Local secrets: read .env from the working directory before any setting is
-// used. Variables already present in the real environment win over the file.
-//
-// In production the host injects secrets, so .env is NOT read unless the
-// operator explicitly opts in with ALLOW_LOCAL_ENV_FILE=true (useful for a
-// local smoke test of dist/server.cjs). That stops a stray development .env
-// from silently supplying development credentials to a production process.
-const allowLocalEnvFile = !isProduction || process.env.ALLOW_LOCAL_ENV_FILE === "true";
-if (allowLocalEnvFile && typeof process.loadEnvFile === "function") {
-  try {
-    process.loadEnvFile(path.resolve(process.cwd(), ".env"));
-  } catch {
-    // No .env present, which is expected when the host injects variables.
-  }
-}
+// Directory of this entry file: `dist` when bundled, the project root under
+// tsx. Used only to locate the built frontend in production.
+const serverDir =
+  typeof __dirname !== "undefined" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
 
 // A production process must never fall back to the legacy JSON account store.
 // If the host has not injected Supabase credentials, refuse to start instead of
@@ -51,6 +39,33 @@ if (isProduction) {
     process.exit(1);
   }
 }
+
+// Persistent data must live on a deliberate path, never on the deploy
+// directory's ephemeral filesystem. Production therefore requires an absolute
+// DATA_DIR; development keeps the historical <cwd>/data default.
+if (isProduction) {
+  const rawDataDir = (process.env.DATA_DIR || "").trim();
+  if (!rawDataDir) {
+    console.error(
+      "Refusing to start: production requires DATA_DIR (the mounted persistent disk, for example /var/data).",
+    );
+    process.exit(1);
+  }
+  if (!path.isAbsolute(rawDataDir)) {
+    console.error(`Refusing to start: DATA_DIR must be an absolute path, received "${rawDataDir}".`);
+    process.exit(1);
+  }
+}
+
+const dataDirCheck = prepareDataDir();
+if (!dataDirCheck.ok) {
+  console.error(
+    `Refusing to start: DATA_DIR at ${dataDirCheck.dir} is not a writable directory (${dataDirCheck.error}). ` +
+      "Mount the persistent disk or fix its permissions; no temporary fallback is used.",
+  );
+  process.exit(1);
+}
+if (dataDirCheck.created) console.log(`Created data directory at ${DATA_DIR}`);
 
 /**
  * The app serves a same-origin API and built files. The headers below lock the
@@ -205,15 +220,7 @@ async function startServer() {
 
   app.get("/api/health", async (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    let storageWritable = false;
-    try {
-      const dataDir = path.join(process.cwd(), "data");
-      fs.mkdirSync(dataDir, { recursive: true });
-      fs.accessSync(dataDir, fs.constants.W_OK);
-      storageWritable = true;
-    } catch {
-      storageWritable = false;
-    }
+    const storageWritable = prepareDataDir(DATA_DIR, { probe: false }).ok;
     const authConfigured =
       (process.env.SUPABASE_AUTH_ENABLED || "").toLowerCase() === "true" &&
       Boolean((process.env.SUPABASE_URL || "").trim()) &&
@@ -229,6 +236,7 @@ async function startServer() {
         authConfigured,
         supabaseReachable: database,
         storageWritable,
+        dataDirConfigured: Boolean((process.env.DATA_DIR || "").trim()),
       },
     });
   });
@@ -296,9 +304,7 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = resolvedDirname.endsWith("dist")
-      ? resolvedDirname
-      : path.join(resolvedDirname, "dist");
+    const distPath = serverDir.endsWith("dist") ? serverDir : path.join(serverDir, "dist");
 
     app.use(express.static(distPath, {
       index: false,
