@@ -95,7 +95,7 @@ The restored tree should contain, at minimum:
 - `docs/deployment.md`
 - `scripts/verify-vault-backup.mjs`
 - `tests/ai-system.test.ts`
-- 9 SQL files under `supabase/migrations/`
+- 9 SQL files under `supabase/migrations/` (the count in the 5 November archive; the current repository has 12, which is not a restore failure)
 
 Optional history restore:
 

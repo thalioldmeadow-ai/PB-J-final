@@ -13,6 +13,9 @@ services:
     name: plan-believe-journal
     runtime: node
     plan: starter
+    # A disk-backed service cannot run more than one instance. Pin it so no
+    # dashboard change or autoscaling setting can silently split the state.
+    numInstances: 1
     buildCommand: npm ci && npm run build
     startCommand: npm start
     healthCheckPath: /api/health
@@ -38,6 +41,13 @@ services:
       - key: SUPABASE_ANON_KEY
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      # Browser-visible values, inlined by Vite at BUILD time. The administrator
+      # dashboard cannot sign in without them. The anon key is public by design;
+      # never put the service-role key in a VITE_ variable.
+      - key: VITE_SUPABASE_URL
+        sync: false
+      - key: VITE_SUPABASE_ANON_KEY
         sync: false
       # Optional, only if the corresponding features are enabled:
       # FREEBUFF_API_KEY, FREEBUFF_MODEL, OPENAI_API_KEY, HUGGINGFACE_API_KEY,

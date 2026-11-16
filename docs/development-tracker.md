@@ -455,9 +455,26 @@ DNS, TLS or hosted Supabase setting was created or changed.
 | 8.1.6 | 8.1 | Production startup and routing checks | Complete | With full env: health `ok` (`dataDirConfigured=true`), `/`, SPA route and `/api/auth/config` 200, foreign origin 403, CSP/HSTS/frame/nosniff/referrer present; without/relative/file/read-only `DATA_DIR` exit 1; pre-seeded revocation file unchanged across restart. | Repeat on Render after deploy. |
 | 8.1.7 | 8.1 | Registration via Resend | blocked | `mailer_autoconfirm=false` + no SMTP → 503. Exact Resend/Supabase steps documented in `docs/production-deployment.md` §10; verification deliberately not weakened. | Configure SMTP + token-hash templates, then verify one real signup and reset. |
 
-**Stage 8 acceptance gap:** code and local verification are complete; creating the Render service,
-purchasing a domain, DNS/TLS, Supabase settings and email remain owner decisions, and deployment is
-not complete.
+### Stage 8.2 — Production deployment audit
+
+Status: **audit and preparation complete; deployment NOT started.** Read-only Supabase checks were
+performed; no service, disk, domain, DNS, TLS or hosted setting was created or changed.
+
+| ID | Stage | Task | Status | Evidence | Remaining action |
+|---|---|---|---|---|---|
+| 8.2.1 | 8.2 | Render blueprint audit | Complete | Node 24, Starter, build/start, `/api/health`, 1 GB disk at `/var/data`, `DATA_DIR`, secrets `sync:false` all correct. Fixed: explicit `numInstances: 1`; added missing public `VITE_SUPABASE_URL`/`VITE_SUPABASE_ANON_KEY` needed by the admin dashboard at build time. | Owner applies the blueprint after approval. |
+| 8.2.2 | 8.2 | Environment variable inventory | Complete | `docs/deployment-readiness-8.2.md` §3 separates public, private, optional, dev-only and never-frontend values; template and blueprint updated. | Set values in Render; never paste `.env`. |
+| 8.2.3 | 8.2 | Supabase readiness audit | partial | Live: auth settings 200, `mailer_autoconfirm=false`, signup enabled, email provider only, 0 Storage buckets. Prior evidence: 20 tables / 14 RLS policies / 33 functions, 40/40 two-account isolation, 40/40 lifecycle. Live RLS re-audit blocked (no read-only DB URL); backup plan unconfirmed. | Add read-only DB URL, re-run catalog; confirm backups; configure SMTP/redirects with approval. |
+| 8.2.4 | 8.2 | Storage and backup strategy | Complete (documentation) | All stores under `DATA_DIR`; 0700/0600; atomic writes; Render daily disk snapshots (dashboard restore); Supabase is source of truth; offsite copy still manual. | Schedule offsite `DATA_DIR` copies; finish Supabase restore drill 2.13. |
+| 8.2.5 | 8.2 | Single-instance safety | Complete | `numInstances: 1`; disk prevents scaling; dependencies (revocation, credits, usage, settings, rate limits, audit, legacy store) documented with what must move to Supabase first. | Do not scale until shared stores exist. |
+| 8.2.6 | 8.2 | Security audit | partial | Headers, cookies, origin guard, fail-closed startup, MFA/AAL2, RLS design and secret hygiene pass. Findings: `trust proxy` missing (rate limiting uses proxy IP), health 200 while degraded, no error reporting, unverified Supabase backups, unused CSP hosts. | Implement `trust proxy` + tests; add uptime/error alerting; trim CSP later. |
+| 8.2.7 | 8.2 | Deployment runbook | Complete | `docs/render-deployment-runbook.md`: 12 steps with approval gates, build-log diagnosis, health/auth/MFA/storage checks and rollback. | Execute after approval. |
+| 8.2.8 | 8.2 | Readiness report and costs | Complete | Ready / ready-after-config / requires-implementation / requires-approval / not-ready matrix; costs $7 + $0.25/GB disk with sources. | Owner reviews and approves. |
+| 8.2.9 | 8.2 | First deployment | blocked | No infrastructure exists; deployment requires approval and SMTP for registration. | Approve gates A–C and complete the runbook. |
+
+**Stage 8 acceptance gap:** code, storage and documentation are ready; the score is blocked on
+owner approvals, email configuration, a read-only RLS re-audit, backup verification and the
+`trust proxy` fix. Deployment is not complete.
 
 ## 17. Maintenance rules for this tracker
 

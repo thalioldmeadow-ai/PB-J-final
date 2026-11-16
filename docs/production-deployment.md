@@ -1,9 +1,13 @@
 # Production hosting and deployment architecture
 
-Status: **Stage 8.1 preparation complete; deployment NOT complete.** No host has been purchased or
+Status: **Stage 8.2 audit complete; deployment NOT complete.** No host has been purchased or
 created, no deployment was made and no hosted Supabase setting was changed. The provider-independent
 work is implemented: `DATA_DIR`, startup storage validation, production fail-closed checks, a health
 endpoint, a Render blueprint (`render.yaml`) and this runbook. See §12 for the exact boundary.
+
+- Audit, environment inventory, Supabase readiness and readiness matrix:
+  [deployment-readiness-8.2.md](deployment-readiness-8.2.md).
+- Beginner deployment steps: [render-deployment-runbook.md](render-deployment-runbook.md).
 
 ## 1. What the application actually needs
 
@@ -141,8 +145,9 @@ force CORS, third-party cookie settings and a second origin in the CSP for no be
 | `NODE_VERSION` | `24` |
 | `ADMIN_MFA_REQUIRED` | `true` |
 | `SUPABASE_AUTH_ENABLED` | `true` |
-| Secrets (`sync: false`) | `APP_ORIGIN`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
-| Instances | exactly **1** (see §4a) |
+| Server secrets (`sync: false`) | `APP_ORIGIN`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
+| Public build-time values (`sync: false`) | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` — required by the admin dashboard and inlined by Vite at build time |
+| Instances | exactly **1** (`numInstances: 1`; see §4a) |
 
 `PORT` is injected by Render; do not hardcode it. Add optional AI/RevenueCat variables one at a time
 in the dashboard, never as a pasted `.env`.
@@ -204,15 +209,21 @@ reputation isolated from the app domain. **No email setting is changed in this t
   `SUPABASE_AUTH_ENABLED` not `true` exits at startup with a clear message instead of falling back
   to the legacy JSON account store. Verified: exit 1 with no environment; `status=ok` with the
   host-style environment; `ALLOW_LOCAL_ENV_FILE=true` gives a working local smoke test.
-- **Cookies:** `Secure` requires HTTPS; do not run `NODE_ENV=production` over plain HTTP.
-- **Persistent data:** mount the disk; take snapshots; exclude it from deploy cleanup; keep
-  Supabase's own backups/PITR as the source of truth for accounts, credits and usage.
+- **Admin MFA:** the blueprint sets `ADMIN_MFA_REQUIRED=true`, which makes enrollment mandatory and enforces AAL2 whenever a factor exists. The code default is `false`, and startup does not yet require the variable — verify it on every deploy (audit finding).\n- **Cookies:** `Secure` requires HTTPS; do not run `NODE_ENV=production` over plain HTTP.
+- **Persistent data:** mount the disk; Render takes daily disk snapshots (restore in the dashboard);
+  exclude the mount from deploy cleanup; keep Supabase's own backups as the source of truth for
+  accounts, credits and usage. Copy `DATA_DIR` offsite periodically — a disk snapshot is not an
+  offsite backup. A disk-backed service restarts during deploys (no zero-downtime deploys).
 - **Logs:** the server logs errors but no secrets, tokens or prompts. Provider log retention
   (Render 7 days on paid, Railway 3–30, Fly via CLI) should match incident needs.
 - **Error reporting:** none configured. Optional: Sentry/Highlight on the server only, with request
   bodies and cookies scrubbed.
 - **Rate limiting:** in-memory, 600 requests/min per IP plus per-account/per-admin limits. Resets on
   restart, which is acceptable at one instance; a second instance doubles effective limits.
+  **Open finding:** Express `trust proxy` is not configured, so behind Render `req.ip` is likely the
+  proxy address and the IP-based limits can be shared by all users. Implement `trust proxy` (one
+  trusted hop) and test that a forged `X-Forwarded-For` prefix does not change the derived IP before
+  relying on these limits. See the audit's security table.
 - **Restarts:** revocation cutoffs survive if the disk does; in-memory rate-limit windows and the
   reply cache reset, which is harmless. The process must exit cleanly on SIGTERM (Node/Express does).
 - **Database connections:** no pool to manage — Supabase is reached over HTTPS/PostgREST with
@@ -233,11 +244,12 @@ Before the first deploy:
 1. Domain chosen; DNS ready; account with the chosen provider created (owner action).
 2. `NODE_ENV=production`, `PORT` (provider value), `APP_ORIGIN=https://<domain>` set in the host.
 3. Supabase server values set as secrets; `SUPABASE_AUTH_ENABLED=true`;
-   `ADMIN_MFA_REQUIRED=true`.
+   `ADMIN_MFA_REQUIRED=true`; public `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` set before the
+   first build (the admin dashboard cannot sign in without them).
 4. Persistent disk created and mounted at `/var/data`; `DATA_DIR=/var/data`; disk writable and
    free space monitored. The service will refuse to boot without an absolute writable `DATA_DIR`.
 5. Build command `npm ci && npm run build`; start command `npm start`; health path `/api/health`.
-   One instance only; no autoscaling.
+   One instance only (`numInstances: 1`); no autoscaling.
 6. Supabase Site URL and `/api/auth/callback` redirect updated for the domain.
 7. HTTPS forced; certificate issued; HSTS observed on the HTTPS response.
 8. Deploy, then check: `/api/health` `status=ok`; sign-in page loads; administrator signs in with
@@ -314,6 +326,6 @@ one real signup is verified end to end:
 
 | | State |
 |---|---|
-| **Done (Stage 8.1)** | `DATA_DIR` support and startup validation; single-instance analysis; Render blueprint; production env template; health endpoint with storage/config checks; fail-closed production startup; local build/start, headers, routing, foreign-origin, storage-failure and restart tests; documentation. |
+| **Done (Stage 8.1–8.2)** | `DATA_DIR` support and startup validation; single-instance analysis; Render blueprint (now with `numInstances: 1` and the public `VITE_` Supabase values); production env template; health endpoint with storage/config checks; fail-closed production startup; local build/start, headers, routing, foreign-origin, storage-failure and restart tests; hosted read-only Auth/Storage audit; readiness matrix, security findings and beginner runbook. |
 | **Not done — needs approval** | Creating the Render service or disk; buying/configuring the domain; DNS and TLS; changing Supabase settings (Site URL, redirects, SMTP); applying any migration; enabling email; deploying. |
 | **Deployment is complete only when** | The service exists and is live on the domain over HTTPS, `/api/health` reports `ok` with `dataDirConfigured=true`, sign-in + MFA work, registration + confirmation + password reset pass end to end, and the persistent disk survives a redeploy with revocation data intact. |

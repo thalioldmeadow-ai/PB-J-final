@@ -2,7 +2,9 @@
 
 **Production hosting plan:** see `docs/production-deployment.md` for the provider comparison, the
 recommended single-service Render architecture, persistent-disk/revocation analysis, DNS and TLS
-plan, environment template, checklist and rollback. Nothing there has been purchased or deployed.
+plan, environment template, checklist and rollback. The Stage 8.2 audit is in
+`docs/deployment-readiness-8.2.md`, and the step-by-step first deploy is in
+`docs/render-deployment-runbook.md`. Nothing there has been purchased or deployed.
 
 Production controls already in place: `GET /api/health` reports booleans only (auth configuration,
 Supabase reachability, data-directory writability) for the host or an uptime monitor; a production
