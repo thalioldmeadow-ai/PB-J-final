@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom';
 import { storage } from '../lib/storage';
 import { fetchAiStatus } from '../lib/ai';
 import SubscriptionPanel from '../components/SubscriptionPanel';
+import SyncSettings from '../components/SyncSettings';
 import {
   MEMORY_KINDS,
   MemoryKind,
@@ -892,6 +893,8 @@ const Settings: React.FC = () => {
           </div>
         </div>
       </section>
+
+      <SyncSettings />
 
       {/* Terms and privacy */}
       <section className="space-y-4" id="terms">

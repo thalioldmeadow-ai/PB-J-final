@@ -156,6 +156,40 @@ class StorageService {
     this.cache.set(key, data);
     void this.write(key, data);
     this.notify(key, data);
+    // The optional sync bridge listens for this. It never receives the local
+    // vault key and does its own encryption with the separate sync DEK.
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('serene-storage-write', { detail: { key, data } }));
+    }
+  }
+
+  private setFromSync(key: string, data: any[]): void {
+    this.cache.set(key, data);
+    void this.write(key, data);
+    this.notify(key, data);
+  }
+
+  /** Full replacement used when a synced record represents a whole collection. */
+  replaceFromSync(key: string, items: any[]): void {
+    this.setFromSync(key, Array.isArray(items) ? items : []);
+  }
+
+  /** Merge synced items by id and apply remote tombstones. */
+  mergeFromSync(key: string, items: any[], deletedIds?: Set<string>): void {
+    const merged = this.read<any>(key).slice();
+    const byId = new Map(merged.filter((item) => item?.id).map((item) => [String(item.id), item]));
+    for (const id of deletedIds ?? []) byId.delete(id);
+    for (const item of items) {
+      if (item && typeof item === 'object' && typeof item.id === 'string') byId.set(item.id, item);
+    }
+    this.setFromSync(key, [...byId.values()]);
+  }
+
+  /** A copy of every unlocked collection, used only for explicit migration. */
+  allCollections(): Record<string, unknown> {
+    const output: Record<string, unknown> = {};
+    for (const key of Object.values(STORAGE_KEYS)) output[key] = this.read(key);
+    return output;
   }
 
   private write(key: string, data: any[]): Promise<void> {

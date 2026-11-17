@@ -510,12 +510,33 @@ created. Journal data remains browser-local (largest gap).
 | 8.4.7 | 8.4 | Restore rehearsal | partial | Local `DATA_DIR` backup→checksum→restore→content/mode/original-untouched passed; wrong key/tamper/checksum mismatch/non-empty target/failure paths tested. Supabase local restore evidence is from 5 Nov 2026; no hosted restore today. | Run a fresh disposable Supabase restore with approval. |
 | 8.4.8 | 8.4 | Disaster recovery plan | Complete (plan) | `docs/disaster-recovery.md` covers Render failure, disk loss, Supabase corruption, account deletion, key loss, host migration with detection/containment/recovery/validation/downtime/data-loss/credentials. | Rehearse each hosted scenario before claiming it. |
 | 8.4.9 | 8.4 | Recovery objectives | Complete (proposal) | Proposed: Supabase 24 h RPO / 2–4 h RTO; disk 24 h / 1 h; browser vault user-defined; explicitly **not achieved**. Costs/changes documented. | Approve targets/budget. |
-| 8.4.10 | 8.4 | Journal/vault recovery | blocked | Client `src/lib/storage.ts` has no server sync; `vault_records` is populated only by tests/export. Server backups cannot recover current journals; browser export is manual and the prior export had no journal collection. | Owner decides local-only vs server sync; implement and test before promising journal DR. |
+| 8.4.10 | 8.4 | Journal/vault recovery | partial (superseded locally by 8.5) | Stage 8.5 adds encrypted sync, migration and export hooks behind the new Settings panel; server backups can now cover ciphertext once deployed. No hosted migration, deployment or real-device restore has run, so journal DR is still not proven. | Complete Stage 8.5.11 before promising journal recovery. |
 | 8.4.11 | 8.4 | Verification and commit | Complete | Full local suites/build/lint plus YAML and diff checks; commit `PB&J Stage 8.4: data protection and disaster recovery`. | None. |
 
 **Stage 8.4 acceptance gap:** local backup/restore is hardened and tested, but hosted Supabase
 backups, offsite copies, the Supabase restore drill and journal protection are not verified. Treat
 the proposed RPO/RTO as targets, not achieved guarantees.
+
+### Stage 8.5 — Secure personal-data synchronisation (17 Nov 2026)
+
+| ID | Stage | Task | Status | Evidence | Next action |
+| --- | --- | --- | --- | --- | --- |
+| 8.5.1 | 8.5 | Authenticated record encryption | Complete (local) | `src/sync/crypto.ts`: AES-256-GCM, 12-byte random nonce, 16-byte tag, versioned envelope, AAD bound to owner/collection/record/key version; rejects tamper, wrong key, moved record, bad nonce and truncation. Crypto suite 28/28. | Independent review; no plaintext logging. |
+| 8.5.2 | 8.5 | Per-user DEK and recovery model | Complete (local, approval pending) | Random DEK, mandatory recovery-key wrap (`PBJ1-…` with checksum), optional PBKDF2-SHA256 600k passphrase wrap, device metadata; account password not reused. Key is non-extractable in app code and never persisted. | Owner approves recovery-key-first model and unrecoverable-on-key-loss behaviour. |
+| 8.5.3 | 8.5 | Versioned records, tombstones, offline queue, conflicts | Complete (local) | `src/sync/engine.ts`: optimistic `baseRevision`, revision bumps, tombstone deletes, stable operation ids, offline queue, retry, conflict preservation with explicit local/remote resolution. Engine suite 31/31. | Live two-device conflict test after migration. |
+| 8.5.4 | 8.5 | Encrypted local cache | Complete (not browser-tested) | `src/sync/idb.ts` stores ciphertext state/queue in IndexedDB; no key material; lock clears DEK memory only; deletion clears the cache. | Browser reload/lock/delete test in preview. |
+| 8.5.5 | 8.5 | Sync transport and ownership | Implemented, unverified | `server/sync.ts` pull/push/keyring routes; session-derived owner; body `user_id` rejected; user-token Supabase calls keep RLS authoritative; batch/size limits; operation ledger for idempotency. Protocol suite 17/17. | Run against disposable Supabase with two accounts and signed-out/foreign-origin checks. |
+| 8.5.6 | 8.5 | Database migration and rollback | Prepared, not applied | `supabase/migrations/20261117000100_personal_data_sync.sql` adds `vault_key_wraps`, `vault_devices`, `vault_sync_operations` with RLS/grants; matching down file. `vault_records` unchanged. | Owner approval, disposable rehearsal, then hosted apply. |
+| 8.5.7 | 8.5 | Legacy local-data migration | Complete (local) | Deterministic per-item ids, one record for id-less collections, malformed/duplicate reporting, resume set, encrypt/upload/verify report; original localStorage untouched. Migration suite 25/25. | Migrate a real copy in preview and verify on a second device. |
+| 8.5.8 | 8.5 | Sync status/settings UI | partial | Settings → Encrypted sync: setup, one-time recovery key, unlock, sync now, encrypt existing data, status/errors. Wired to storage writes and AuthProvider lock/delete/export. | Visual and interaction check in a browser; test legacy account shows `unavailable`. |
+| 8.5.9 | 8.5 | Export and deletion | partial | Existing account export adds decrypted `decryptedPersonalData` only after local unlock; deletion clears encrypted sync cache after server success. | Verify export file and deletion cascade in preview. |
+| 8.5.10 | 8.5 | Documentation and verification | Complete (local) | `docs/personal-data-architecture.md`, `encryption-and-key-management.md`, `data-sync.md`, `local-data-migration.md`, `deployment-readiness-8.5.md`. Local lint and four sync suites pass; production build run before commit. | None for local scope. |
+| 8.5.11 | 8.5 | Hosted deployment and real-data migration | blocked | Requires owner approval, hosted migration, preview deployment and two-account browser verification. Not performed. | Approve and execute `docs/deployment-readiness-8.5.md`. |
+
+**Stage 8.5 acceptance gap:** encryption, sync logic, migration planning and the transport code are
+implemented and covered by 101 local checks, but the migration, routes, UI and cross-device behaviour
+have not been exercised against a live database. Keep the feature out of production claims until
+Stage 8.5.11 passes.
 
 ## 17. Maintenance rules for this tracker
 

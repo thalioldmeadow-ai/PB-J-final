@@ -13,6 +13,7 @@ import {
   toPublicUser,
 } from '../lib/account';
 import { storage } from '../lib/storage';
+import { personalSync } from '../sync/service';
 import { ensureCreditAccount } from '../lib/aiCredits';
 import {
   AuthConfig,
@@ -77,6 +78,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const finish = useCallback(
     async (account: LocalAccount, key: CryptoKey, server: ServerUser) => {
       await storage.unlock(account.id, key);
+      // Sync uses a separate random DEK. Activation never reuses the password-
+      // derived local vault key and never uploads plaintext.
+      void personalSync.activate(server.id);
       // The local account id was the old onboarding key. Carry the completed
       // welcome flow across the identity migration so existing users do not see
       // it again.
@@ -121,6 +125,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           // Keep the encrypted data, but require a fresh sign-in.
           clearSession();
           storage.lock();
+          personalSync.lock();
           return;
         }
         if (!cancelled) await finish(session.account, session.key, server);
@@ -254,6 +259,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signOut = useCallback(async () => {
     await serverLogout();
     storage.lock();
+    personalSync.lock();
     clearSession();
     setUser(null);
     setPendingVault(null);
@@ -284,6 +290,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     deleteLocalAccount(user.vaultId);
     await serverLogout();
     storage.lock();
+    personalSync.lock();
     setUser(null);
     setHasAccounts(listAccounts().length > 0);
   }, [user]);
@@ -296,12 +303,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const exportData = useCallback(async () => {
     if (!user) throw new ServerAuthError('Sign in to export your account.', 'auth_required', 401);
-    return await serverExportAccount();
+    const raw = await serverExportAccount();
+    if (!personalSync.isUnlocked()) return raw;
+    try {
+      const decryptedPersonalData = await personalSync.exportDecrypted();
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      return JSON.stringify(
+        {
+          ...parsed,
+          decryptedPersonalData: {
+            note: 'Decrypted on this device after unlock. Handle this file as sensitive.',
+            records: decryptedPersonalData,
+          },
+        },
+        null,
+        2,
+      );
+    } catch {
+      return raw;
+    }
   }, [user]);
 
   const signOutEverywhere = useCallback(async () => {
     const message = await serverSignOutEverywhere();
     storage.lock();
+    personalSync.lock();
     clearSession();
     setUser(null);
     setPendingVault(null);
@@ -315,6 +341,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const message = await serverDeleteAccount();
     deleteLocalAccount(user.vaultId);
     storage.lock();
+    await personalSync.clearForDeletion();
     clearSession();
     setUser(null);
     setHasAccounts(false);

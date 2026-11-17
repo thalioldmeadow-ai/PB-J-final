@@ -11,6 +11,7 @@ import { createRateLimiter } from "./server/security/rateLimit";
 import adminRouter from "./server/ai/admin";
 import billingRouter from "./server/billing/routes";
 import authRouter from "./server/auth";
+import syncRouter from "./server/sync";
 
 // Production is explicit NODE_ENV=production or the bundled dist/server.cjs.
 // The shared helper keeps this decision identical to the data-dir resolver.
@@ -217,6 +218,10 @@ async function startServer() {
   // Account registration and login. These routes set an HttpOnly session
   // cookie; every AI and billing route derives its user id from that session.
   app.use("/api/auth", express.json({ limit: "32kb" }), authRouter);
+
+  // Encrypted personal-data sync. Records arrive as AES-GCM envelopes only;
+  // ownership comes from the signed-in session and RLS, never from the body.
+  app.use("/api/sync", express.json({ limit: "2mb" }), syncRouter);
 
   // Operator routes are mounted first so the AI router's catch-all cannot
   // swallow them. They have their own token check and never expose a key.
