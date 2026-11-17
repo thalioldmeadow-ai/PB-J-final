@@ -75,8 +75,10 @@ have already nulled are no-ops.
 | `admin_audit_log` references | trigger + `set null` | redacted, row retained |
 | `admin_audit_log` evidence (action, metadata, timestamps, success, request id) | — | retained |
 
-The journal is stored only as ciphertext in `vault_records`, which cascades. The server never
-holds plaintext, so no separate journal cleanup step exists.
+`vault_records` rows cascade if the table is populated. However, the current client keeps the journal
+in browser localStorage only and does not sync it to `vault_records`; deleting the server account does
+not delete that browser copy. The browser's "delete account" path removes its local vault separately.
+The server never holds plaintext journal content.
 
 ## Running the test
 

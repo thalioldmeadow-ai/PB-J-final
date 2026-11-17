@@ -317,8 +317,9 @@ tables, 10 sensitive routines service-role only. `npm run accounts:rls`: **40/40
 | credit_actions / credit_plans | reference data | read-only for authenticated |
 | admin_audit_log, admin_users, ai_settings, ai_safety_daily, ai_spend_counters, ai_spend_rejections, ai_spend_reservations, billing_customer_aliases, legacy_credit_imports, revenuecat_events | server-owned | RLS on, no policy and no authenticated/anon grant; service role only |
 
-Storage: `listBuckets()` returns none. Journal entries are stored only as ciphertext in
-`vault_records` (own-row policies), so there are no private Storage objects to protect today.
+Storage: `listBuckets()` returns none. `vault_records` has own-row policies for ciphertext, but the
+current client keeps the journal in browser localStorage and does not sync it there yet; that is a
+data-protection gap recorded in `docs/deployment-readiness-8.4.md`, not a Storage-object gap.
 
 ### Settings → Account browser review
 

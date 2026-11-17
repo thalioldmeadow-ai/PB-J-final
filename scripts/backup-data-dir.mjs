@@ -7,6 +7,12 @@
  * Supabase, not here. The passphrase is read from PBJ_BACKUP_PASSPHRASE and is
  * never printed, written to disk or passed on the command line.
  *
+ * Format (PBJBAK1):
+ *   magic "PBJBAK1" | salt 16 | iv 12 | ciphertext | GCM tag 16
+ * AES-256-GCM with PBKDF2-SHA256 (600,000 iterations). The tag authenticates
+ * the ciphertext, so a wrong passphrase or modified archive is rejected instead
+ * of yielding corrupt JSON. The magic and salt/IV are checked before decryption.
+ *
  * Usage:
  *   PBJ_BACKUP_PASSPHRASE='…' node scripts/backup-data-dir.mjs \
  *     --data-dir /var/data --out ./backups
@@ -16,11 +22,17 @@
  * be moved to another directory (or another machine) and still verify.
  */
 
-import { createHash } from "node:crypto";
+import { createCipheriv, createHash, pbkdf2Sync, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+
+const MAGIC = Buffer.from("PBJBAK1", "utf8");
+const SALT_BYTES = 16;
+const IV_BYTES = 12;
+const TAG_BYTES = 16;
+const KDF_ITERATIONS = 600_000;
 
 const args = process.argv.slice(2);
 const flag = (name) => {
@@ -88,6 +100,15 @@ const walk = (dir) =>
       return entry.isFile() ? [full] : [];
     });
 
+const encryptArchive = (plaintext, passphraseText) => {
+  const salt = randomBytes(SALT_BYTES);
+  const iv = randomBytes(IV_BYTES);
+  const key = pbkdf2Sync(passphraseText, salt, KDF_ITERATIONS, 32, "sha256");
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return Buffer.concat([MAGIC, salt, iv, ciphertext, cipher.getAuthTag()]);
+};
+
 const createBackup = () => {
   if (!passphrase || passphrase.length < 16) {
     fail("set PBJ_BACKUP_PASSPHRASE to a strong passphrase (at least 16 characters)");
@@ -119,32 +140,20 @@ const createBackup = () => {
     const plaintext = path.join(staging, "data.tar.gz");
 
     run("tar", ["-czf", plaintext, "-C", dataDir, "."], "tar");
-    run(
-      "openssl",
-      [
-        "enc",
-        "-aes-256-cbc",
-        "-pbkdf2",
-        "-iter",
-        "310000",
-        "-salt",
-        "-in",
-        plaintext,
-        "-out",
-        encrypted,
-        "-pass",
-        "env:PBJ_BACKUP_PASSPHRASE",
-      ],
-      "openssl",
-      { ...process.env, PBJ_BACKUP_PASSPHRASE: passphrase },
-    );
+
+    const fault = process.env.NODE_ENV === "test" ? process.env.PBJ_BACKUP_TEST_FAULT || "" : "";
+    if (fault === "encrypt") {
+      fs.writeFileSync(encrypted, Buffer.from("partial"), { mode: 0o600 });
+      fail("simulated encryption failure");
+    }
+
+    const payload = encryptArchive(fs.readFileSync(plaintext), passphrase);
+    fs.writeFileSync(encrypted, payload, { mode: 0o600 });
     fs.chmodSync(encrypted, 0o600);
 
-    // Test-only fault injection so the failure path can be exercised without
-    // corrupting the filesystem or requiring a real hash failure.
-    if (process.env.NODE_ENV === "test" && process.env.PBJ_BACKUP_TEST_FAULT === "checksum") {
-      fail("simulated checksum failure");
-    }
+    // Test-only fault injection so the checksum failure path can be exercised
+    // without corrupting the filesystem or requiring a real hash failure.
+    if (fault === "checksum") fail("simulated checksum failure");
 
     const digest = sha256(encrypted);
     fs.writeFileSync(checksum, `${digest}  ${path.basename(encrypted)}\n`, { mode: 0o600 });
@@ -170,11 +179,12 @@ const createBackup = () => {
 
   return {
     ok: true,
+    format: "pbj-backup-v2-aes-256-gcm",
     files: files.length,
     archive: encrypted,
     checksum,
     bytes: fs.statSync(encrypted).size,
-    note: "Encrypted locally. Verify the checksum before decrypting; copy offsite yourself. This script never uploads.",
+    note: "AES-256-GCM. Verify the checksum before decrypting; copy offsite yourself. This script never uploads.",
   };
 };
 

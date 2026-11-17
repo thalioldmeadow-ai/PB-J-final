@@ -35,6 +35,7 @@
     "health:test": "tsx tests/health.test.ts",
     "backup:test": "tsx tests/backup-data-dir.test.ts",
     "backup:data": "node scripts/backup-data-dir.mjs",
+    "restore:data": "node scripts/restore-data-dir.mjs",
     "storage:test": "tsx tests/data-dir.test.ts",
     "supabase:connection": "tsx scripts/supabase-connection.ts",
     "accounts:verify": "tsx scripts/verify-account-provisioning.ts",

@@ -8,8 +8,10 @@
 **Keychain service:** `pbj-gate-a-backup-20261105T052703Z`  
 **Keychain account:** the macOS login account (`$USER`)
 
-This runbook covers the application source and local data. It does not replace the
-separate hosted-Supabase database backup and restore drill still tracked as task 2.13.
+This runbook covers the application source, `DATA_DIR` and local data. It does not replace the
+hosted-Supabase backup and restore drill, and it does **not** back up the browser-local journal.
+See `docs/data-inventory.md` for the complete picture: journal, tasks, mood, cycle and budgeting
+are currently encrypted in the user's browser only, so a server backup cannot recover them.
 
 ## What is in the backup
 
@@ -57,11 +59,12 @@ The browser vault export is not a plaintext journal. It contains the existing
 AES-GCM ciphertext plus the local account salt/check metadata. The original account
 password is still required to decrypt it.
 
-## Production DATA_DIR backups (Stage 8.3)
+## Production DATA_DIR backups (Stage 8.4)
 
-`scripts/backup-data-dir.mjs` encrypts the server's persistent JSON state locally. It is the
-production companion to the historical archive above: no upload, no cloud account, no plaintext
-copy left behind.
+`scripts/backup-data-dir.mjs` encrypts the server's persistent JSON state locally with
+**AES-256-GCM**, and `scripts/restore-data-dir.mjs` verifies and restores it. This is the production
+companion to the historical archive above: no upload, no cloud account, no plaintext copy left
+behind.
 
 ```bash
 PBJ_BACKUP_PASSPHRASE='<from-password-manager>' \
@@ -69,45 +72,57 @@ PBJ_BACKUP_PASSPHRASE='<from-password-manager>' \
 ```
 
 - Backs up `supabase-sessions.json`, `auth.json`, `ai-credits.json`, `ai-usage.json`, the AI settings
-  files and `admin-audit.json` if present. It excludes `*.tmp` and write probes.
-- AES-256-CBC with PBKDF2 (310,000 iterations), a random salt, passphrase from the environment.
+  files and `admin-audit.json` if present. It excludes `*.tmp` and write probes. Journal ciphertext
+  is **not** in this directory.
+- AES-256-GCM with PBKDF2-SHA256 (600,000 iterations), random 16-byte salt and 12-byte IV, and a
+  16-byte authentication tag. Format: `PBJBAK1 | salt | iv | ciphertext | tag`. A wrong passphrase or
+  any modified byte fails authentication instead of extracting corrupt files.
 - Writes `pbj-data-<UTC>.tar.gz.enc` and `.sha256`, both mode 0600. The checksum is computed in
   Node (SHA-256) and contains only the archive basename, so the pair verifies after being moved.
 - The plaintext staging archive is removed on success and on every failure; a partial encrypted or
   checksum file is removed when a step fails. The passphrase and file contents are never printed.
 - The output directory must be outside `DATA_DIR`; recursive backups are refused.
-- Tested with disposable data by `npm run backup:test`: encryption, checksum generation and
-  relocation, tamper detection, permissions, restore, no-passphrase refusal, recursive-output
-  refusal, and failure cleanup for tar, openssl and checksum errors.
+- Tested with disposable data by `npm run backup:test` (47 checks): encryption, checksum generation
+  and relocation, tamper and wrong-passphrase detection, permissions, restore, non-empty-target
+  refusal, recursive-output refusal, and cleanup after tar, encryption and checksum failures.
 
-Restore into a **disposable** directory first (never over the live mount). Verify the checksum
-**before** decrypting, from the directory containing the backup pair:
+Restore into a **new, empty** directory first (never over the live mount). The restore command
+verifies the checksum before decryption, authenticates the archive, and refuses a non-empty target:
 
 ```bash
 cd /path/to/backup
-sha256sum -c pbj-data-<UTC>.tar.gz.enc.sha256        # Linux
-# shasum -a 256 -c pbj-data-<UTC>.tar.gz.enc.sha256  # macOS
-
-openssl enc -d -aes-256-cbc -pbkdf2 -iter 310000 \
-  -in pbj-data-<UTC>.tar.gz.enc -out /tmp/data.tar.gz -pass env:PBJ_BACKUP_PASSPHRASE
-mkdir -p /tmp/pbj-restore && tar -xzf /tmp/data.tar.gz -C /tmp/pbj-restore
+PBJ_BACKUP_PASSPHRASE='<from-password-manager>' \
+  node scripts/restore-data-dir.mjs \
+    --archive pbj-data-<UTC>.tar.gz.enc \
+    --target /tmp/pbj-restore-<UTC>
 ```
 
 The checksum file records a relative filename, so verification still works after copying both files
-to another directory or machine. A mismatch means the archive is corrupted or was altered: stop and
-use another copy. Delete `/tmp/data.tar.gz` and `/tmp/pbj-restore` after the restore review.
+to another directory or machine. A checksum mismatch means the archive is corrupted or was altered;
+a GCM authentication failure means the wrong passphrase or a modified archive. In either case stop
+and use another copy. Review the restored files, then delete the disposable target.
+
+**Legacy CBC archives** from Stage 8.3 and earlier use `AES-256-CBC`/PBKDF2 310,000 without
+authentication. Verify their checksum first, then decrypt with OpenSSL as originally documented; a
+successful decrypt does not prove the archive was not modified, so prefer restoring a newer GCM
+backup when possible.
 
 Compare file names, sizes and permissions with the live `DATA_DIR`, then stop the service and copy
 only after the owner approves. Starting with an empty `DATA_DIR` is safe: users are signed out, but
-accounts and journal data live in Supabase.
+accounts and server-side data live in Supabase. The browser-local journal is a separate copy and is
+not restored by this step.
 
 ### Recovery objectives
 
-| Asset | Backup | RPO | RTO |
-|---|---|---|---|
-| Supabase database | Pro/Team daily backups + optional PITR; manual encrypted dumps on Free | 24 h on Pro daily; near-zero with PITR; up to the last manual dump on Free | 1–4 h (restore project or dump) |
-| Render `DATA_DIR` | Render daily disk snapshots + manual encrypted export | 24 h snapshots; manual export is the tighter bound | 30–60 min (new service/disk + snapshot or export) |
-| Source / Git | GitHub + existing Git bundle | Last push | Minutes |
+These are **proposed targets, not achieved service levels**. No offsite schedule is active and the
+hosted Supabase restore has not been rehearsed.
+
+| Asset | Current practical RPO | Proposed RPO | Proposed RTO | What improvement costs |
+|---|---|---|---|---|
+| Supabase database | Since the last manual dump (days–weeks) | 24 h | 4 h for a new project + dump; 1–2 h for a same-project restore | Pro plan ($25/mo) gives 7 daily backups; PITR is a paid add-on (about $100/mo for 7 days) for ~2-minute RPO |
+| Render `DATA_DIR` | Since the last manual backup or Render snapshot | 24 h | 1 h | Daily encrypted export to R2/B2; Render disk snapshots alone are not offsite |
+| Browser vault | Since the last manual export (potentially never) | User-defined, with an export reminder | 30–60 min on the same origin | Implementing server sync would create a real backup path but is an architecture change |
+| Source / Git | Last push | Every release | 15 min | None beyond discipline |
 
 ### Loss scenarios
 
@@ -140,10 +155,60 @@ when it was last verified. Supabase backup retention is plan-dependent: Pro/Team
 provider-managed daily backups; Free projects require self-managed dumps. Confirm the project's plan
 in the dashboard before launch.
 
+## Recommended schedule, retention and access
+
+No schedule is active yet. These are the targets to approve and implement.
+
+| Asset | Frequency | Retention | Where | Who/what has access |
+|---|---|---|---|---|
+| Supabase database (schema + data + auth) | Daily encrypted `pg_dump`/`pg_dumpall`; provider daily backups if the plan includes them | 7 daily, 4 weekly, 12 monthly | Offsite object storage + provider | Owner/operator role; upload credential separate from the app |
+| `DATA_DIR` | Daily encrypted archive, plus one before every deploy/migration | 7 daily, 4 weekly, 12 monthly | Offsite object storage; Render disk snapshots are a second copy | Operator; upload credential scoped to one bucket |
+| Browser vault/localStorage | Manual export after significant journaling, before clearing browser data or changing device/browser | Keep at least the last good export per browser profile | Encrypted private archive offsite | The account holder only; password not stored with it |
+| Source/config | Every release/tag | Full Git history | Git remote + Git bundle | Owner |
+| Secrets | On change | Current + one previous recovery copy | Password manager/provider secret store | Owner only |
+
+Rules:
+
+- Upload only encrypted `.enc` files and `.sha256` checksums. Never upload plaintext JSON, dumps,
+  browser storage or `.env`.
+- The application process must not hold offsite write credentials; use a separate scheduled job or
+  an operator machine.
+- Retention deletion must never remove the newest verified copy. Keep at least one monthly outside
+  the provider's automatic lifecycle.
+- A backup is not counted as working until a restore has been performed from that copy.
+
+## Back up before risky changes
+
+Take and verify a fresh pair before:
+
+1. Any Render deploy that changes persistence, sessions, credits or AI settings.
+2. Any Supabase migration (`supabase/migrations/*`), even an additive one.
+3. Changing auth providers, the account-deletion trigger, RLS policies or grants.
+4. Changing the AI credit ledger, pricing, subscription linkage or RevenueCat configuration.
+5. Changing where journal/vault data is stored (especially enabling server sync).
+6. Moving hosts or changing the domain.
+
+Minimum pre-change set: encrypted `DATA_DIR` archive, encrypted Supabase dump, current Git commit,
+and the relevant provider configuration notes. Record the archive names and checksums in the change
+log; never record secrets.
+
+## Passphrase and key management
+
+- The backup passphrase (16+ characters) lives in a password manager and a sealed offline recovery
+  copy, never beside the archive and never in Git or Render env vars.
+- The journal password is separate. It is not stored anywhere; losing it makes the browser vault
+  (and any `vault_records` ciphertext) permanently unreadable even with a perfect database backup.
+- Rotation: create a new passphrase, re-encrypt the retained archives with it, verify one restore,
+  then retire the old passphrase. There is no automatic rotation tool yet.
+- If the passphrase is lost, the affected archives cannot be recovered. Start a new backup chain;
+  do not pretend the old chain is usable.
+- Test decryption on a **different machine** with only Node 24, the archive, the checksum and the
+  passphrase. That is the recoverability test that matters.
+
 ## Prerequisites
 
-- macOS with `security`, `openssl`, `tar` and `shasum`.
-- Node.js 24 and npm 11 (the versions used for verification).
+- macOS or Linux with `tar`; Node.js 24 and npm 11 (the versions used for verification).
+- `openssl` only for legacy AES-256-CBC archives.
 - The original account password, for the browser vault.
 - Enough free disk space for `node_modules` and `dist` in the restore destination.
 - A destination **outside** the live project.

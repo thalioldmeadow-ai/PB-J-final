@@ -493,6 +493,30 @@ Deployment remains blocked on owner approvals, Resend SMTP, a live RLS audit, Su
 verification/restore drill, and choosing an external monitoring provider. Deployment is not
 complete.
 
+### Stage 8.4 — Production data protection, backups and disaster recovery
+
+Status: **audit and local implementation complete; hosted backup/restore NOT verified.** No cloud
+account, bucket, Render service/disk, DNS change, hosted Supabase setting, migration or upload was
+created. Journal data remains browser-local (largest gap).
+
+| ID | Stage | Task | Status | Evidence | Remaining action |
+|---|---|---|---|---|---|
+| 8.4.1 | 8.4 | Data inventory and ownership map | Complete | `docs/data-inventory.md` covers Supabase tables/Auth, Storage, `DATA_DIR`, legacy stores, credits, usage, audit, sessions, journal/vault, billing, config, secrets; marks duplicate/derived data and the browser-vs-`vault_records` gap. | Re-audit after any storage change. |
+| 8.4.2 | 8.4 | Supabase backup coverage audit | partial | Official docs: paid plans only; Pro 7 days, Team 14, Enterprise 30; PITR add-on replaces daily backups; Auth users in DB backups, Storage objects not. Plan unverified (no management token/dashboard). Written in `docs/deployment-readiness-8.4.md`. | Owner confirms plan/backups; consider Pro/PITR. |
+| 8.4.3 | 8.4 | Supabase backup/restore procedure | Complete (procedure) | `docs/database-backup-restore.md`: session-pooler `pg_dump` schema/data/auth + `pg_dumpall --roles-only`, checksums, disposable restore, re-apply grants/Auth config. | Hosted/disposable-project restore drill needs approval. |
+| 8.4.4 | 8.4 | `DATA_DIR` schedule and automation | partial | AES-256-GCM backup + restore tools; daily/pre-change schedule, retention and key rules documented in `docs/backup-restore.md`. No cron or offsite upload exists. | Approve R2 bucket/scoped token and scheduled job. |
+| 8.4.5 | 8.4 | Offsite provider evaluation | Complete (recommendation) | Compared R2, B2 and S3; recommended private R2 Standard bucket: 10 GB free, $0.015/GB-month, free egress; estimated $0 at ~3 GB, ~$0.30 at 30 GB. | Owner creates account/bucket; no upload yet. |
+| 8.4.6 | 8.4 | Authenticated backup encryption | Complete | AES-256-GCM + PBKDF2-SHA256 600k, random salt/IV, 16-byte tag; checksum in Node. `npm run backup:test` 47/47 includes wrong passphrase, tamper, truncated archive, relocation, non-empty target and failure cleanup. | Rotate/re-encrypt old CBC archives when convenient. |
+| 8.4.7 | 8.4 | Restore rehearsal | partial | Local `DATA_DIR` backup→checksum→restore→content/mode/original-untouched passed; wrong key/tamper/checksum mismatch/non-empty target/failure paths tested. Supabase local restore evidence is from 5 Nov 2026; no hosted restore today. | Run a fresh disposable Supabase restore with approval. |
+| 8.4.8 | 8.4 | Disaster recovery plan | Complete (plan) | `docs/disaster-recovery.md` covers Render failure, disk loss, Supabase corruption, account deletion, key loss, host migration with detection/containment/recovery/validation/downtime/data-loss/credentials. | Rehearse each hosted scenario before claiming it. |
+| 8.4.9 | 8.4 | Recovery objectives | Complete (proposal) | Proposed: Supabase 24 h RPO / 2–4 h RTO; disk 24 h / 1 h; browser vault user-defined; explicitly **not achieved**. Costs/changes documented. | Approve targets/budget. |
+| 8.4.10 | 8.4 | Journal/vault recovery | blocked | Client `src/lib/storage.ts` has no server sync; `vault_records` is populated only by tests/export. Server backups cannot recover current journals; browser export is manual and the prior export had no journal collection. | Owner decides local-only vs server sync; implement and test before promising journal DR. |
+| 8.4.11 | 8.4 | Verification and commit | Complete | Full local suites/build/lint plus YAML and diff checks; commit `PB&J Stage 8.4: data protection and disaster recovery`. | None. |
+
+**Stage 8.4 acceptance gap:** local backup/restore is hardened and tested, but hosted Supabase
+backups, offsite copies, the Supabase restore drill and journal protection are not verified. Treat
+the proposed RPO/RTO as targets, not achieved guarantees.
+
 ## 17. Maintenance rules for this tracker
 
 1. Change a status only when new runtime evidence or a passing behavioural test supports it.
