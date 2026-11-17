@@ -472,9 +472,26 @@ performed; no service, disk, domain, DNS, TLS or hosted setting was created or c
 | 8.2.8 | 8.2 | Readiness report and costs | Complete | Ready / ready-after-config / requires-implementation / requires-approval / not-ready matrix; costs $7 + $0.25/GB disk with sources. | Owner reviews and approves. |
 | 8.2.9 | 8.2 | First deployment | blocked | No infrastructure exists; deployment requires approval and SMTP for registration. | Approve gates A–C and complete the runbook. |
 
-**Stage 8 acceptance gap:** code, storage and documentation are ready; the score is blocked on
-owner approvals, email configuration, a read-only RLS re-audit, backup verification and the
-`trust proxy` fix. Deployment is not complete.
+### Stage 8.3 — Production security and reliability hardening
+
+Status: **implementation and local tests complete; deployment NOT started.** No infrastructure,
+hosted Supabase setting, migration, real user data or external monitoring was changed.
+
+| ID | Stage | Task | Status | Evidence | Remaining action |
+|---|---|---|---|---|---|
+| 8.3.1 | 8.3 | Proxy trust and client identity | Complete | Numeric `TRUST_PROXY_HOPS` plus validated `CF-Connecting-IP`; every limiter/auth/AI/admin key uses `clientIp()`. `npm run proxy:test` 29/29 covers forged XFF, direct requests, invalid headers, 2-hop config and per-client budgets; `npm run config:test` rejects the header with zero hops. | Confirm Cloudflare's header and run the controlled forged-XFF check on the live service after deploy. |
+| 8.3.2 | 8.3 | Mandatory production MFA guard | Complete | `productionConfigErrors()` refuses startup unless `ADMIN_MFA_REQUIRED=true`; production binary exits 1 on missing/false. Dev unaffected. `npm run config:test` 25/25; existing AAL2/unenrolled enforcement tests pass. | None. |
+| 8.3.3 | 8.3 | Backup and recovery plan | Complete (local tool) | `scripts/backup-data-dir.mjs` (AES-256-CBC/PBKDF2, Node SHA-256, relative checksums, 0600, recursive-output refusal) tested 34/34 on disposable data, including tar/openssl/checksum failure cleanup and tamper/relocation checks; RPO/RTO, disk/Supabase loss scenarios and offsite requirements documented. | Offsite provider needs approval; Supabase restore drill 2.13. |
+| 8.3.4 | 8.3 | Monitoring and alerting plan | Complete (plan) | `docs/monitoring-and-alerting.md`: signals, thresholds, logging rules, liveness vs readiness; no provider configured. | Choose uptime/error provider (account) after approval. |
+| 8.3.5 | 8.3 | Readiness endpoint | Complete | `/api/ready` 200/503; `/api/health` liveness 200; no paths/secrets. `npm run health:test` 13/13 and live production smoke. | Point the external monitor at `/api/ready`. |
+| 8.3.6 | 8.3 | Production configuration validation | Complete | Startup now requires Supabase auth, absolute writable `DATA_DIR`, `ADMIN_MFA_REQUIRED=true`, valid `APP_ORIGIN`, and validates proxy settings. | Set values in Render; never paste `.env`. |
+| 8.3.7 | 8.3 | RLS read-only verification procedure | blocked | `docs/supabase-rls-audit.md` documents exact queries/access; live run still needs a read-only DB URL/role. Stage 7.3 evidence remains the last verified run. | Owner adds read-only URL/role; run catalog + two-account suite. |
+| 8.3.8 | 8.3 | First deployment | blocked | No infrastructure, domain, SMTP or external monitor exists. | Approve Render/domain/Supabase gates and complete the runbook. |
+
+**Stage 8 acceptance gap:** security and reliability hardening is implemented and tested locally.
+Deployment remains blocked on owner approvals, Resend SMTP, a live RLS audit, Supabase backup
+verification/restore drill, and choosing an external monitoring provider. Deployment is not
+complete.
 
 ## 17. Maintenance rules for this tracker
 

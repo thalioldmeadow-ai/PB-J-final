@@ -28,6 +28,15 @@ services:
       # Must match the disk mount path below; production fails closed without it.
       - key: DATA_DIR
         value: /var/data
+      # Expected path: client → Cloudflare → Render edge/load balancer → app.
+      # CF-Connecting-IP is the primary client identity when Cloudflare supplies
+      # and overwrites it. The hop count is only a fallback for requests without
+      # that header; it is not proof of the original client, because Render
+      # appends to X-Forwarded-For and the chain length is not a stable contract.
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: TRUSTED_CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: ADMIN_MFA_REQUIRED
         value: "true"
       - key: SUPABASE_AUTH_ENABLED

@@ -89,8 +89,10 @@ Render → service → **Environment**. The blueprint already supplies the stati
 | `NODE_ENV` | `production` |
 | `NODE_VERSION` | `24` |
 | `DATA_DIR` | `/var/data` |
-| `ADMIN_MFA_REQUIRED` | `true` |
+| `ADMIN_MFA_REQUIRED` | `true` (production refuses to boot without it) |
 | `SUPABASE_AUTH_ENABLED` | `true` |
+| `TRUST_PROXY_HOPS` | `1` (fallback only; not proof of the original client) |
+| `TRUSTED_CLIENT_IP_HEADER` | `cf-connecting-ip` (primary identity; requires at least one trusted hop) |
 
 ### Enter in Render (required)
 
@@ -143,6 +145,8 @@ Common failures and meaning:
 | Log | Cause |
 |---|---|
 | `Refusing to start: production requires Supabase authentication` | One of the Supabase values is missing or `SUPABASE_AUTH_ENABLED` is not `true`. |
+| `Refusing to start: production requires ADMIN_MFA_REQUIRED=true` | The MFA flag is missing or false; set it before deploying. |
+| `Refusing to start: production requires APP_ORIGIN` / `APP_ORIGIN must be an https origin` | Set the exact HTTPS origin with no path or query. |
 | `Refusing to start: production requires DATA_DIR` | `DATA_DIR` missing or not absolute. |
 | `Refusing to start: DATA_DIR at /var/data is not a writable directory` | Disk not mounted at `/var/data`, or mounted after boot. |
 | `Cannot find module 'vite'` | `npm ci` skipped dev dependencies (NODE_ENV applied too early). Keep the documented build command. |
@@ -154,6 +158,7 @@ Common failures and meaning:
 
 ```bash
 curl -s https://<your-domain-or-onrender-url>/api/health
+curl -s -o /dev/null -w '%{http_code}\n' https://<your-domain-or-onrender-url>/api/ready
 ```
 
 Expected:
@@ -164,7 +169,8 @@ Expected:
 ```
 
 - `status=degraded` means one check failed; the endpoint deliberately still returns 200 so Render
-  does not restart-loop. Read the `checks` object.
+  does not restart-loop. Read the `checks` object. `/api/ready` returns 200 only when auth config,
+  Supabase and storage all pass, and 503 otherwise — use it for the external uptime monitor.
 - `dataDirConfigured=false` means `DATA_DIR` is not set — wrong for production.
 - Render's own health check only sees HTTP 200. Add an external monitor that alerts on
   `status != "ok"`.
@@ -204,6 +210,14 @@ Functional check:
 2. Render → **Manual Deploy → Restart service** (or redeploy the same commit).
 3. Reload the app. The session should still be valid because the revocation store lives on the disk.
 4. Use "sign out everywhere", restart again, and confirm the old session is rejected.
+5. Make an encrypted backup of the disk once the service has data:
+
+   ```bash
+   PBJ_BACKUP_PASSPHRASE='<from-password-manager>' \
+     npm run backup:data -- --data-dir /var/data
+   ```
+
+   Copy the `.enc` and `.sha256` files offsite yourself. Never upload plaintext or the passphrase.
 
 Do not delete or hand-edit files on the disk. Do not restore a snapshot over live data.
 
@@ -257,7 +271,13 @@ email works from configuration alone.
 
 ## Post-deploy sign-off
 
-- [ ] `/api/health` → `ok`, all checks true, `dataDirConfigured=true`.
+- [ ] `/api/health` → `ok`, all checks true, `dataDirConfigured=true`; `/api/ready` → 200.
+- [ ] `TRUST_PROXY_HOPS=1` and `TRUSTED_CLIENT_IP_HEADER=cf-connecting-ip`; a request through
+      Cloudflare carries a valid client IP. Send one controlled request with a forged
+      `X-Forwarded-For` prefix and confirm the derived client is still the real address (check the
+      rate-limit key or logs), not the fake prefix or a shared proxy address. If the header is
+      absent or invalid, confirm the app falls back to the proxy-derived address rather than the
+      leftmost XFF entry.
 - [ ] HTTPS, HSTS, CSP, secure cookies observed on the live origin.
 - [ ] Admin MFA enforced; ordinary sign-in works.
 - [ ] Session survives a restart; sign-out-everywhere persists.

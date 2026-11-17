@@ -14,6 +14,7 @@
 
 import express, { NextFunction, Request, Response } from "express";
 import { dataFile, ensureDataDir } from "./dataDir";
+import { clientIp } from "./security/clientIp";
 import {
   createHash,
   randomBytes,
@@ -619,7 +620,7 @@ const validPasswordInput = (value: unknown): string => {
 
 router.post("/register", async (req: Request, res: Response) => {
   const email = typeof req.body?.email === "string" ? normaliseEmail(req.body.email) : "";
-  const key = `${req.ip || "unknown"}:${email}`;
+  const key = `${clientIp(req)}:${email}`;
   if (isLimited(key)) {
     return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
   }
@@ -663,7 +664,7 @@ router.post("/register", async (req: Request, res: Response) => {
 
 router.post("/login", async (req: Request, res: Response) => {
   const email = typeof req.body?.email === "string" ? normaliseEmail(req.body.email) : "";
-  const key = `${req.ip || "unknown"}:${email}`;
+  const key = `${clientIp(req)}:${email}`;
   if (isLimited(key)) {
     return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
   }
@@ -694,7 +695,7 @@ router.post("/forgot-password", async (req: Request, res: Response) => {
     return res.status(503).json({ error: "Password reset is not configured.", code: "auth_not_configured" });
   }
   const email = typeof req.body?.email === "string" ? normaliseEmail(req.body.email) : "";
-  const key = `${req.ip || "unknown"}:forgot:${email}`;
+  const key = `${clientIp(req)}:forgot:${email}`;
   if (isLimited(key)) {
     return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
   }
@@ -716,7 +717,7 @@ router.post("/resend-verification", async (req: Request, res: Response) => {
     return res.status(503).json({ error: "Verification email is not configured.", code: "auth_not_configured" });
   }
   const email = typeof req.body?.email === "string" ? normaliseEmail(req.body.email) : "";
-  const key = `${req.ip || "unknown"}:resend:${email}`;
+  const key = `${clientIp(req)}:resend:${email}`;
   if (isLimited(key)) {
     return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
   }
@@ -812,7 +813,7 @@ router.post("/change-password", requireAuth, async (req: Request, res: Response)
     });
   }
   const user = authUser(req)!;
-  const key = `${req.ip || "unknown"}:change:${user.id}`;
+  const key = `${clientIp(req)}:change:${user.id}`;
   if (isLimited(key)) {
     return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
   }

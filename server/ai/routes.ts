@@ -5,6 +5,7 @@
  */
 
 import express, { Request, Response } from "express";
+import { clientIp } from "../security/clientIp";
 import { AgeBand, ProviderId, describeConfig, loadAiConfig } from "./config";
 import {
   CreditError,
@@ -91,7 +92,7 @@ const historyFor = async (userId: string, limit: number) =>
 const minuteHits = new Map<string, { count: number; resetAt: number }>();
 
 /** The verified session is the only source of quota and wallet identity. */
-const clientId = (req: Request): string => authUser(req)?.id || req.ip || "unknown";
+const clientId = (req: Request): string => authUser(req)?.id || clientIp(req);
 
 /**
  * AI requests are tied to a vault credential, not just a caller-provided hash.

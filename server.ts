@@ -4,6 +4,10 @@ import { fileURLToPath } from "url";
 import aiRouter from "./server/ai/routes";
 import { DATA_DIR, prepareDataDir } from "./server/dataDir";
 import { isProductionRuntime, loadLocalEnv } from "./server/env";
+import { livenessReport, readinessReport, type HealthChecks } from "./server/health";
+import { productionConfigErrors } from "./server/productionConfig";
+import { configureProxyTrust } from "./server/security/proxyTrust";
+import { createRateLimiter } from "./server/security/rateLimit";
 import adminRouter from "./server/ai/admin";
 import billingRouter from "./server/billing/routes";
 import authRouter from "./server/auth";
@@ -23,38 +27,15 @@ loadLocalEnv();
 const serverDir =
   typeof __dirname !== "undefined" ? __dirname : path.dirname(fileURLToPath(import.meta.url));
 
-// A production process must never fall back to the legacy JSON account store.
-// If the host has not injected Supabase credentials, refuse to start instead of
-// silently serving accounts from a local file.
-if (isProduction) {
-  const missing = ["SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SERVICE_ROLE_KEY"]
-    .filter((name) => !(process.env[name] || "").trim());
-  const enabled = (process.env.SUPABASE_AUTH_ENABLED || "").toLowerCase() === "true";
-  if (!enabled || missing.length > 0) {
-    console.error(
-      "Refusing to start: production requires Supabase authentication. " +
-        `Missing or disabled: ${[...missing, ...(enabled ? [] : ["SUPABASE_AUTH_ENABLED=true"])].join(", ")}. ` +
-        "Set ALLOW_LOCAL_ENV_FILE=true only for a local smoke test of dist/server.cjs.",
-    );
-    process.exit(1);
-  }
-}
-
-// Persistent data must live on a deliberate path, never on the deploy
-// directory's ephemeral filesystem. Production therefore requires an absolute
-// DATA_DIR; development keeps the historical <cwd>/data default.
-if (isProduction) {
-  const rawDataDir = (process.env.DATA_DIR || "").trim();
-  if (!rawDataDir) {
-    console.error(
-      "Refusing to start: production requires DATA_DIR (the mounted persistent disk, for example /var/data).",
-    );
-    process.exit(1);
-  }
-  if (!path.isAbsolute(rawDataDir)) {
-    console.error(`Refusing to start: DATA_DIR must be an absolute path, received "${rawDataDir}".`);
-    process.exit(1);
-  }
+// Fail closed on every production-only requirement, in one place: Supabase
+// authentication (never the legacy JSON account store), an absolute persistent
+// DATA_DIR, mandatory admin MFA, and a valid public origin. Development skips
+// all of these so local work needs no production settings. No secret value is
+// ever printed.
+const configErrors = productionConfigErrors({ isProduction });
+if (configErrors.length > 0) {
+  console.error(`Refusing to start:\n- ${configErrors.join("\n- ")}`);
+  process.exit(1);
 }
 
 const dataDirCheck = prepareDataDir();
@@ -134,33 +115,20 @@ const securityHeaders: Record<string, string> = {
   "X-DNS-Prefetch-Control": "off",
 };
 
-/** Simple fixed-window limiter, enough for a single-user app behind one port. */
-const createRateLimiter = (limit: number, windowMs: number) => {
-  const hits = new Map<string, { count: number; resetAt: number }>();
-  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    const now = Date.now();
-    const id = req.ip || req.socket.remoteAddress || "unknown";
-    const entry = hits.get(id);
-
-    if (!entry || entry.resetAt <= now) {
-      hits.set(id, { count: 1, resetAt: now + windowMs });
-      if (hits.size > 5000) hits.clear();
-      return next();
-    }
-
-    entry.count += 1;
-    if (entry.count > limit) {
-      res.setHeader("Retry-After", Math.ceil((entry.resetAt - now) / 1000).toString());
-      res.setHeader("Cache-Control", "no-store");
-      return res.status(429).type("text/plain").send("Too many requests, slow down.");
-    }
-    return next();
-  };
-};
-
 async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
+
+  // Must run before the rate limiter or any route that reads req.ip. On Render
+  // the path is client → Cloudflare → Render edge/load balancer → app; the hop
+  // count is a fallback, not proof, and CF-Connecting-IP is preferred when
+  // present. With 0, X-Forwarded-For is ignored entirely.
+  const proxyHops = configureProxyTrust(app);
+  if (isProduction && proxyHops === 0) {
+    console.warn(
+      "TRUST_PROXY_HOPS is 0: behind a proxy every client shares the proxy address for rate limiting. Set TRUST_PROXY_HOPS=1 on Render.",
+    );
+  }
 
   app.disable("x-powered-by");
   app.use((req, res, next) => {
@@ -218,27 +186,32 @@ async function startServer() {
     return reachability.reachable;
   };
 
-  app.get("/api/health", async (_req, res) => {
-    res.setHeader("Cache-Control", "no-store");
-    const storageWritable = prepareDataDir(DATA_DIR, { probe: false }).ok;
-    const authConfigured =
+  const collectChecks = async (): Promise<HealthChecks> => ({
+    authConfigured:
       (process.env.SUPABASE_AUTH_ENABLED || "").toLowerCase() === "true" &&
       Boolean((process.env.SUPABASE_URL || "").trim()) &&
       Boolean((process.env.SUPABASE_ANON_KEY || "").trim()) &&
-      Boolean((process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim());
-    const database = await supabaseReachable();
-    const status = authConfigured && database && storageWritable ? "ok" : "degraded";
-    res.json({
-      status,
-      service: "plan-believe-journal",
-      uptimeSeconds: Math.round(process.uptime()),
-      checks: {
-        authConfigured,
-        supabaseReachable: database,
-        storageWritable,
-        dataDirConfigured: Boolean((process.env.DATA_DIR || "").trim()),
-      },
-    });
+      Boolean((process.env.SUPABASE_SERVICE_ROLE_KEY || "").trim()),
+    supabaseReachable: await supabaseReachable(),
+    storageWritable: prepareDataDir(DATA_DIR, { probe: false }).ok,
+    dataDirConfigured: Boolean((process.env.DATA_DIR || "").trim()),
+  });
+
+  // Liveness: always 200 while the process is up. Render's health check uses
+  // this so a transient Supabase outage cannot cause an uncontrolled restart
+  // loop. Alert externally when `status` is not "ok".
+  app.get("/api/health", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const checks = await collectChecks();
+    res.json(livenessReport(checks, Math.round(process.uptime())));
+  });
+
+  // Readiness: 503 while a dependency is unavailable. For uptime monitors and
+  // load balancers, not for the platform restart policy. No paths or URLs.
+  app.get("/api/ready", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const report = readinessReport(await collectChecks());
+    res.status(report.status === "ready" ? 200 : 503).json(report);
   });
 
   // Account registration and login. These routes set an HttpOnly session

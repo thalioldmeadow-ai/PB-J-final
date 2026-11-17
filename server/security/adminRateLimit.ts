@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 
 import { adminActor } from "./adminAuth";
+import { clientIp } from "./clientIp";
 
 /**
  * Fixed-window limit for administrator mutations.
@@ -36,7 +37,7 @@ export const adminMutationLimiter = (req: Request, res: Response, next: NextFunc
     return;
   }
   const actor = adminActor(req);
-  const key = actor?.actorId || req.ip || "unknown";
+  const key = actor?.actorId || clientIp(req);
   const now = Date.now();
   const bucket = buckets.get(key);
   const limit = limitFromEnv();

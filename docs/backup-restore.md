@@ -57,6 +57,89 @@ The browser vault export is not a plaintext journal. It contains the existing
 AES-GCM ciphertext plus the local account salt/check metadata. The original account
 password is still required to decrypt it.
 
+## Production DATA_DIR backups (Stage 8.3)
+
+`scripts/backup-data-dir.mjs` encrypts the server's persistent JSON state locally. It is the
+production companion to the historical archive above: no upload, no cloud account, no plaintext
+copy left behind.
+
+```bash
+PBJ_BACKUP_PASSPHRASE='<from-password-manager>' \
+  node scripts/backup-data-dir.mjs --data-dir /var/data --out ./backups
+```
+
+- Backs up `supabase-sessions.json`, `auth.json`, `ai-credits.json`, `ai-usage.json`, the AI settings
+  files and `admin-audit.json` if present. It excludes `*.tmp` and write probes.
+- AES-256-CBC with PBKDF2 (310,000 iterations), a random salt, passphrase from the environment.
+- Writes `pbj-data-<UTC>.tar.gz.enc` and `.sha256`, both mode 0600. The checksum is computed in
+  Node (SHA-256) and contains only the archive basename, so the pair verifies after being moved.
+- The plaintext staging archive is removed on success and on every failure; a partial encrypted or
+  checksum file is removed when a step fails. The passphrase and file contents are never printed.
+- The output directory must be outside `DATA_DIR`; recursive backups are refused.
+- Tested with disposable data by `npm run backup:test`: encryption, checksum generation and
+  relocation, tamper detection, permissions, restore, no-passphrase refusal, recursive-output
+  refusal, and failure cleanup for tar, openssl and checksum errors.
+
+Restore into a **disposable** directory first (never over the live mount). Verify the checksum
+**before** decrypting, from the directory containing the backup pair:
+
+```bash
+cd /path/to/backup
+sha256sum -c pbj-data-<UTC>.tar.gz.enc.sha256        # Linux
+# shasum -a 256 -c pbj-data-<UTC>.tar.gz.enc.sha256  # macOS
+
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 310000 \
+  -in pbj-data-<UTC>.tar.gz.enc -out /tmp/data.tar.gz -pass env:PBJ_BACKUP_PASSPHRASE
+mkdir -p /tmp/pbj-restore && tar -xzf /tmp/data.tar.gz -C /tmp/pbj-restore
+```
+
+The checksum file records a relative filename, so verification still works after copying both files
+to another directory or machine. A mismatch means the archive is corrupted or was altered: stop and
+use another copy. Delete `/tmp/data.tar.gz` and `/tmp/pbj-restore` after the restore review.
+
+Compare file names, sizes and permissions with the live `DATA_DIR`, then stop the service and copy
+only after the owner approves. Starting with an empty `DATA_DIR` is safe: users are signed out, but
+accounts and journal data live in Supabase.
+
+### Recovery objectives
+
+| Asset | Backup | RPO | RTO |
+|---|---|---|---|
+| Supabase database | Pro/Team daily backups + optional PITR; manual encrypted dumps on Free | 24 h on Pro daily; near-zero with PITR; up to the last manual dump on Free | 1–4 h (restore project or dump) |
+| Render `DATA_DIR` | Render daily disk snapshots + manual encrypted export | 24 h snapshots; manual export is the tighter bound | 30–60 min (new service/disk + snapshot or export) |
+| Source / Git | GitHub + existing Git bundle | Last push | Minutes |
+
+### Loss scenarios
+
+- **Render disk lost:** restore the latest Render disk snapshot (dashboard) or the last encrypted
+  `DATA_DIR` export. Outstanding sessions, AI settings and legacy credit balances may revert to the
+  snapshot; accounts, wallets and journal ciphertext in Supabase are unaffected. Users may need to
+  sign in again.
+- **Supabase data lost:** restore the hosted database from the provider backup or the encrypted
+  dump, then confirm the schema, RLS and auth users. The disk's revocation file references user ids;
+  stale entries expire naturally, and users sign in again. Never restore production data over the
+  live project without approval.
+- **Both lost:** restore Supabase first, then the disk; verify `/api/health`, `/api/ready`, sign-in and
+  an administrator MFA session.
+
+### Offsite storage (not configured)
+
+A local encrypted backup on the Render disk or the operator's Mac is not disaster recovery. Offsite
+storage needs an external account and therefore **owner approval**. Requirements for any provider:
+
+- Object storage (S3/R2/B2) with server-side encryption or client-side encryption before upload, a
+  dedicated bucket, and credentials stored in a password manager or the provider's secret store.
+- A retention policy of at least 7 daily, 4 weekly and 12 monthly copies; lifecycle deletion only
+  after the newest verified copy.
+- Upload only the encrypted `.enc` file and its `.sha256`; never upload plaintext `DATA_DIR`.
+- Uploads must run from a trusted machine or a scheduled job with its own credentials — not from the
+  public web service.
+
+Until that is approved, copy the encrypted archive to a separate physical drive manually and record
+when it was last verified. Supabase backup retention is plan-dependent: Pro/Team/Enterprise have
+provider-managed daily backups; Free projects require self-managed dumps. Confirm the project's plan
+in the dashboard before launch.
+
 ## Prerequisites
 
 - macOS with `security`, `openssl`, `tar` and `shasum`.
@@ -242,5 +325,7 @@ the explicit intent. The backup is a point-in-time copy.
   device or trusted off-device location if recovery must survive loss of this computer.
 - Hosted Supabase schema, data and roles are backed up and verified, but no restore into a
   disposable project has been rehearsed yet (tracker task 2.13).
+- No offsite backup destination is configured; the encrypted archive must be copied off-device
+  manually until a provider is approved.
 - Full Gate A is not complete: 2.13 and 2.13b are blocked on user action, and the migration
   rollback runbook (2.12) remains partial.

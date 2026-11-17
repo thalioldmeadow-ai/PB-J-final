@@ -1,8 +1,12 @@
 # Stage 8.2 — Production deployment audit and readiness
 
-Status: **audit and preparation complete; deployment not started.** No Render service, disk, domain,
+Status: **Stage 8.3 hardening complete; deployment not started.** No Render service, disk, domain,
 DNS record, TLS certificate or hosted Supabase setting was created or changed. Read-only hosted
 checks were performed against the existing Supabase project; nothing was written.
+
+The Stage 8.2 findings that required code were fixed in Stage 8.3: proxy/client-IP trust, mandatory
+MFA startup, production origin validation, a readiness endpoint, and a tested encrypted `DATA_DIR`
+backup script. See §11.
 
 Companion documents: [Render runbook](render-deployment-runbook.md) and
 [architecture/operations](production-deployment.md).
@@ -163,10 +167,10 @@ State that must move to Supabase before more than one instance is safe:
 
 | Severity | Finding | Evidence | Required action |
 |---|---|---|---|
-| **High** | Client IP is taken from `req.ip` but Express `trust proxy` is not configured. Behind Render's proxy this is likely the proxy address, so the 600/min IP limit and per-IP auth/admin limits can be shared by all users (and attacker-controlled `X-Forwarded-For` must not be trusted blindly). | `server.ts` limiter, `server/auth.ts` keys, no `app.set("trust proxy", …)` | Implement `app.set("trust proxy", 1)` before routes and test that a forged XFF prefix does not change the derived IP. Needs code review + tests. |
+| **High (fixed in 8.3)** | Client IP was taken from `req.ip` but Express `trust proxy` was not configured. Behind Render's proxy this is the proxy address, so the 600/min IP limit and per-IP auth/admin limits can be shared by all users. | `server.ts` limiter, `server/auth.ts` keys | Fixed: numeric proxy trust plus Cloudflare's overwritten `CF-Connecting-IP`; forged XFF cannot change the client. See §11. |
 | Medium | `/api/health` returns 200 when `status=degraded`; Render's health check therefore treats a Supabase outage as healthy and keeps routing traffic. | `server.ts` health route | Keep for restart safety, but add external alerting on the JSON body, or add a strict readiness route later. |
-| Medium | Mandatory administrator MFA depends on `ADMIN_MFA_REQUIRED=true`, but the code default is `false` and production startup does not require the variable. A deploy that loses the variable silently stops requiring enrollment for administrators without a factor. | `server/security/adminAuth.ts` `adminMfaEnforced()` | Add `ADMIN_MFA_REQUIRED=true` to the production startup checks (requires implementation), or add an explicit post-deploy assertion. |
-| Low | Production startup does not require `APP_ORIGIN`; when it is missing, callback URLs fall back to the request host. Correct on Render, but wrong behind a proxy that rewrites Host. | `server/supabaseAuth.ts` `appOrigin()` | Set and verify `APP_ORIGIN` on every deploy; consider requiring it in production later. |
+| Medium (fixed in 8.3) | Mandatory administrator MFA depended on `ADMIN_MFA_REQUIRED=true`, but the code default is `false` and startup did not require the variable. | `server/security/adminAuth.ts` `adminMfaEnforced()` | Fixed: production refuses to start unless the flag is exactly `true`. |
+| Low (fixed in 8.3) | Production startup did not require `APP_ORIGIN`; missing values fell back to the request host. | `server/supabaseAuth.ts` `appOrigin()` | Fixed: production requires a valid HTTPS origin (loopback HTTP only for smoke tests). |
 | Medium | No error reporting/monitoring integration; only stdout logs. | `console.error` calls | Add uptime + error alerting before or immediately after launch. |
 | Medium | Supabase backup coverage is plan-dependent and unverified. | Live API: no management token; docs show manual dumps only | Confirm plan/backups; schedule dumps and finish restore drill. |
 | Low | CSP allow-lists Stripe and RevenueCat hosts that are not all in use. | `server.ts` CSP | Trim after billing scope is final. |
@@ -185,7 +189,10 @@ provider, verification flag, session days) and the authenticated API; there is n
 - `DATA_DIR` support, validation, permissions and atomic writes.
 - Persistent-disk design and Render daily disk snapshots.
 - Health endpoint, security headers, secure cookies, same-origin enforcement.
-- Fail-closed production startup (Supabase + absolute writable `DATA_DIR`).
+- Fail-closed production startup (Supabase + absolute writable `DATA_DIR` + mandatory admin MFA +
+  validated `APP_ORIGIN`).
+- Proxy/client-IP trust with Cloudflare's overwritten header; forged XFF cannot change the client.
+- Liveness and readiness endpoints; encrypted, checksummed local `DATA_DIR` backup script.
 - Single-instance pin in `render.yaml`; disk prevents scaling.
 - Admin role/MFA enforcement in code; RLS design and prior hosted evidence; zero storage buckets.
 - Secret hygiene: no tracked env files or key literals.
@@ -201,11 +208,13 @@ provider, verification flag, session days) and the authenticated API; there is n
 
 ### Requires implementation
 
-- `trust proxy` handling for correct client IPs and meaningful rate limits.
-- Production startup guard for `ADMIN_MFA_REQUIRED=true` (or a deploy-time assertion).
-- External uptime/error alerting (or accept manual monitoring).
-- Optional strict readiness endpoint.
-- Automated offsite backup of `DATA_DIR`.
+- External uptime/error alerting (or accept manual monitoring) — plan ready, no provider configured.
+- Automated offsite upload of the encrypted `DATA_DIR` backup — requires a provider account/approval.
+- Live read-only RLS run (`docs/supabase-rls-audit.md`) — needs a DB URL/read-only role.
+- Supabase restore rehearsal into a disposable project.
+
+Resolved in 8.3: proxy/client-IP trust, MFA startup guard, `APP_ORIGIN` validation, readiness endpoint,
+encrypted local `DATA_DIR` backup and tests.
 
 ### Requires your approval
 
@@ -243,12 +252,34 @@ provider, verification flag, session days) and the authenticated API; there is n
 4. Configure Supabase Site URL and the `/api/auth/callback` redirect for the domain.
 5. Configure Resend SMTP and token-hash templates; keep `mailer_autoconfirm=false`; verify one real
    signup and one reset end to end.
-6. Implement and test `trust proxy`; add uptime/error alerting.
+6. Run the controlled forged-XFF check on the first deploy; add uptime/error alerting.
 7. Confirm Supabase backup retention; schedule offsite dumps; finish the disposable restore drill.
 8. Re-run the read-only RLS catalog with a `SUPABASE_DB_URL` or read-only role.
 9. Deploy, then run the post-deploy checks in the [Render runbook](render-deployment-runbook.md).
 
-## 11. Checks run for this audit
+## 11. Stage 8.3 remediation
+
+| Finding | Fix | Test |
+|---|---|---|
+| Proxy IP / shared rate limits | `TRUSTED_CLIENT_IP_HEADER=cf-connecting-ip` (validated with `net.isIP`) as the primary identity on the Cloudflare → Render path, with numeric `TRUST_PROXY_HOPS` as a fallback. Production rejects the header when hops are zero. Every `req.ip` consumer calls `clientIp()`. | `npm run proxy:test` 29/29: forged XFF prefix cannot change the client, different clients keep separate budgets, direct/zero-trust ignores XFF, invalid header falls back, 2-hop misconfiguration is covered. `npm run config:test` rejects header + zero hops. |
+| MFA could be optional | `productionConfigErrors()` fails startup unless `ADMIN_MFA_REQUIRED=true`; `APP_ORIGIN` and proxy settings are validated too. | `npm run config:test` 25/25; production binary exits 1 on missing/false MFA and missing/invalid origin. |
+| No readiness signal | Added `/api/ready` (200/503) with boolean checks; `/api/health` remains liveness (always 200). | `npm run health:test` 13/13; live production smoke: ready 200 with Supabase, 503 when unreachable, health stays 200. |
+| No encrypted `DATA_DIR` backup tool | `scripts/backup-data-dir.mjs` with AES-256-CBC/PBKDF2, Node SHA-256, relative checksums, 0600, recursive-output refusal, and plaintext/partial-output cleanup on every failure. | `npm run backup:test` 34/34 on disposable data: decrypt, extract, checksum relocation/tamper, permissions, no passphrase output, and tar/openssl/checksum failure cleanup. |
+| No monitoring plan / RLS rerun path | `docs/monitoring-and-alerting.md`; `docs/supabase-rls-audit.md` with read-only SQL and required access. | Documentation reviewed; live external monitoring and RLS run remain approval/provider-dependent. |
+
+Remaining risks after 8.3:
+
+- Render's topology can change (for example an extra CDN); re-verify that `CF-Connecting-IP` is present
+  and overwritten after the first deploy. If Render stops fronting with Cloudflare, unset the header
+  and use a verified hop count or explicit trusted proxy ranges. The fallback never trusts the
+  leftmost `X-Forwarded-For` entry, because a client can forge that prefix; with no trustworthy
+  identity, rate limits fall back to the proxy-derived address rather than pretending otherwise.
+- Rate limiting is still per-process; one instance only.
+- No external monitoring or error reporting is configured.
+- Supabase backups and the live RLS audit are not verified (see §4).
+- Email confirmation/reset remain blocked until Resend SMTP is configured.
+
+## 12. Checks run for this audit
 
 - Live Auth settings and Storage bucket list (read-only; no credentials printed).
 - Secret scan of tracked files: 0 JWT-like and 0 secret-prefix literals.

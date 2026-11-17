@@ -1,6 +1,6 @@
 # Production hosting and deployment architecture
 
-Status: **Stage 8.2 audit complete; deployment NOT complete.** No host has been purchased or
+Status: **Stage 8.3 hardening complete; deployment NOT complete.** No host has been purchased or
 created, no deployment was made and no hosted Supabase setting was changed. The provider-independent
 work is implemented: `DATA_DIR`, startup storage validation, production fail-closed checks, a health
 endpoint, a Render blueprint (`render.yaml`) and this runbook. See §12 for the exact boundary.
@@ -131,6 +131,14 @@ Serving frontend and backend together is correct here: the app relies on same-or
 same-origin check, the frontend is static, and the API is small. Splitting them onto two hosts would
 force CORS, third-party cookie settings and a second origin in the CSP for no benefit.
 
+**Client-IP path.** The expected inbound path is client → Cloudflare → Render edge/load balancer →
+app. On that path Cloudflare sets and overwrites `CF-Connecting-IP`, so it is the primary identity
+after `net.isIP` validation. `TRUST_PROXY_HOPS` is only a fallback for a request without that header;
+Render appends to `X-Forwarded-For`, so the hop count is a configuration detail, not proof of the
+original client. The app never trusts the leftmost XFF entry. `TRUSTED_CLIENT_IP_HEADER` is rejected
+at startup unless at least one proxy hop is trusted. Before relying on rate limits on the first live
+deploy, run the controlled forged-XFF check in the Render runbook.
+
 `render.yaml` describes the service without creating it:
 
 | Setting | Value |
@@ -145,6 +153,8 @@ force CORS, third-party cookie settings and a second origin in the CSP for no be
 | `NODE_VERSION` | `24` |
 | `ADMIN_MFA_REQUIRED` | `true` |
 | `SUPABASE_AUTH_ENABLED` | `true` |
+| `TRUST_PROXY_HOPS` | `1` (fallback when the Cloudflare header is absent; never a wildcard) |
+| `TRUSTED_CLIENT_IP_HEADER` | `cf-connecting-ip` (primary identity on the trusted Cloudflare path; validated with `net.isIP`) |
 | Server secrets (`sync: false`) | `APP_ORIGIN`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` |
 | Public build-time values (`sync: false`) | `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` — required by the admin dashboard and inlined by Vite at build time |
 | Instances | exactly **1** (`numInstances: 1`; see §4a) |
@@ -209,30 +219,40 @@ reputation isolated from the app domain. **No email setting is changed in this t
   `SUPABASE_AUTH_ENABLED` not `true` exits at startup with a clear message instead of falling back
   to the legacy JSON account store. Verified: exit 1 with no environment; `status=ok` with the
   host-style environment; `ALLOW_LOCAL_ENV_FILE=true` gives a working local smoke test.
-- **Admin MFA:** the blueprint sets `ADMIN_MFA_REQUIRED=true`, which makes enrollment mandatory and enforces AAL2 whenever a factor exists. The code default is `false`, and startup does not yet require the variable — verify it on every deploy (audit finding).\n- **Cookies:** `Secure` requires HTTPS; do not run `NODE_ENV=production` over plain HTTP.
+- **Admin MFA:** production **refuses to start** unless `ADMIN_MFA_REQUIRED=true`; enrolled
+  administrators are held to AAL2, and unenrolled ones are refused while the flag is on.
+- **Production origin:** production requires a valid `APP_ORIGIN` (HTTPS, no path/query/credentials;
+  loopback HTTP allowed only for a local smoke test).
+- **Cookies:** `Secure` requires HTTPS; do not run `NODE_ENV=production` over plain HTTP.
 - **Persistent data:** mount the disk; Render takes daily disk snapshots (restore in the dashboard);
   exclude the mount from deploy cleanup; keep Supabase's own backups as the source of truth for
-  accounts, credits and usage. Copy `DATA_DIR` offsite periodically — a disk snapshot is not an
-  offsite backup. A disk-backed service restarts during deploys (no zero-downtime deploys).
+  accounts, credits and usage. Use `PBJ_BACKUP_PASSPHRASE=… npm run backup:data -- --data-dir /var/data`
+  to write an encrypted, checksummed copy, then store it offsite manually — a disk snapshot is not an
+  offsite backup. A disk-backed service restarts during deploys (no zero-downtime deploys). See
+  `docs/backup-restore.md` for restore steps and RPO/RTO.
 - **Logs:** the server logs errors but no secrets, tokens or prompts. Provider log retention
   (Render 7 days on paid, Railway 3–30, Fly via CLI) should match incident needs.
 - **Error reporting:** none configured. Optional: Sentry/Highlight on the server only, with request
   bodies and cookies scrubbed.
-- **Rate limiting:** in-memory, 600 requests/min per IP plus per-account/per-admin limits. Resets on
-  restart, which is acceptable at one instance; a second instance doubles effective limits.
-  **Open finding:** Express `trust proxy` is not configured, so behind Render `req.ip` is likely the
-  proxy address and the IP-based limits can be shared by all users. Implement `trust proxy` (one
-  trusted hop) and test that a forged `X-Forwarded-For` prefix does not change the derived IP before
-  relying on these limits. See the audit's security table.
+- **Rate limiting:** in-memory, 600 requests/min per client plus per-account/per-admin limits.
+  Expected path: client → Cloudflare → Render edge/load balancer → app. On that path,
+  `CF-Connecting-IP` is the primary client identity when `TRUSTED_CLIENT_IP_HEADER=cf-connecting-ip`;
+  it is validated with `net.isIP`. `TRUST_PROXY_HOPS` is only a fallback for a missing or invalid
+  header and is not proof of the original client. The app never trusts the leftmost
+  `X-Forwarded-For` entry, so a forged prefix cannot change the client or reset a limit; tested in
+  `npm run proxy:test`. Before relying on limits on the first live deploy, send a controlled request
+  with a forged prefix and confirm the derived client is the real address. Resets on restart, which
+  is acceptable at one instance; a second instance doubles effective limits.
 - **Restarts:** revocation cutoffs survive if the disk does; in-memory rate-limit windows and the
   reply cache reset, which is harmless. The process must exit cleanly on SIGTERM (Node/Express does).
 - **Database connections:** no pool to manage — Supabase is reached over HTTPS/PostgREST with
   per-request fetch and timeouts. Serverless-style connection exhaustion is not a risk.
 - **Deployment rollback:** redeploy the previous build from the provider; the revocation file and
   Supabase data are untouched. Never roll back a database migration with new code still serving.
-- **Monitoring:** point uptime checks at `GET /api/health` and alert when `status != "ok"`. The
-  endpoint returns 200 while degraded on purpose, so a brief Supabase outage does not trigger a
-  restart loop — alert on the body, not the status code. Provider health checks can also use it.
+- **Monitoring:** `GET /api/health` is liveness (always 200, `status` body) and `GET /api/ready` is
+  readiness (200/503). Render's health check uses liveness so a transient Supabase outage cannot
+  restart-loop the service; alert externally on the health body and on readiness. See
+  `docs/monitoring-and-alerting.md`; no monitoring provider is configured yet.
 - **Development leakage:** `.env` and `.env.*` are gitignored; `.env.production.example` contains
   placeholders only; no test credentials exist in the repository; `VITE_` variables are public by
   design and contain no service key.
@@ -326,6 +346,6 @@ one real signup is verified end to end:
 
 | | State |
 |---|---|
-| **Done (Stage 8.1–8.2)** | `DATA_DIR` support and startup validation; single-instance analysis; Render blueprint (now with `numInstances: 1` and the public `VITE_` Supabase values); production env template; health endpoint with storage/config checks; fail-closed production startup; local build/start, headers, routing, foreign-origin, storage-failure and restart tests; hosted read-only Auth/Storage audit; readiness matrix, security findings and beginner runbook. |
-| **Not done — needs approval** | Creating the Render service or disk; buying/configuring the domain; DNS and TLS; changing Supabase settings (Site URL, redirects, SMTP); applying any migration; enabling email; deploying. |
+| **Done (Stage 8.1–8.3)** | `DATA_DIR` support and startup validation; single-instance analysis; Render blueprint (now with `numInstances: 1` and the public `VITE_` Supabase values); production env template; health endpoint with storage/config checks; fail-closed production startup; local build/start, headers, routing, foreign-origin, storage-failure and restart tests; hosted read-only Auth/Storage audit; readiness matrix, security findings and beginner runbook. |
+| **Not done — needs approval** | Creating the Render service or disk; buying/configuring the domain; DNS and TLS; changing Supabase settings (Site URL, redirects, SMTP); applying any migration; enabling email; deploying. External monitoring, offsite storage and a live RLS audit also depend on owner access. |
 | **Deployment is complete only when** | The service exists and is live on the domain over HTTPS, `/api/health` reports `ok` with `dataDirConfigured=true`, sign-in + MFA work, registration + confirmation + password reset pass end to end, and the persistent disk survives a redeploy with revocation data intact. |
