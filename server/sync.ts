@@ -133,6 +133,22 @@ router.post("/push", async (req: Request, res: Response) => {
           `&operation_id=eq.${encodeURIComponent(operation.operationId)}&select=revision,collection,record_id&limit=1`,
       );
       if (prior.status === 200 && Array.isArray(prior.body) && prior.body[0]) {
+        const priorRow = prior.body[0] as {
+          collection?: string;
+          record_id?: string;
+          revision?: number;
+        };
+        // An operation id is a capability to replay one exact write. Never
+        // return a different record just because the id was reused.
+        if (priorRow.collection !== operation.collection || priorRow.record_id !== operation.recordId) {
+          results.push({
+            status: "failed",
+            operationId: operation.operationId,
+            error: "Operation id was already used for a different record.",
+            retryable: false,
+          });
+          continue;
+        }
         const existing = await fetchRow(
           session.userId,
           session.token,

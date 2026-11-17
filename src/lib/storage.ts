@@ -39,6 +39,11 @@ const STORAGE_KEYS = {
   AI_CREDITS: 'serene_ai_credits',
   GOALS: 'serene_goals',
   AI_ACTIONS: 'serene_ai_actions',
+  // These rooms were already written through StorageService but were missing
+  // from the key list, so the Stage 8.5 migration could not see them.
+  HYDRATION: 'serene_hydration',
+  SHOPPING_LIST: 'serene_shopping_list',
+  HEALTH_SETTINGS: 'serene_health_settings',
 };
 
 class StorageService {
@@ -79,6 +84,9 @@ class StorageService {
     const prefix = `${VAULT_PREFIX}${accountId}.`;
     for (const name of this.listVaultKeys()) {
       const dataKey = name.slice(prefix.length);
+      // `__adopted` is a plain marker, not an encrypted collection. Trying to
+      // decrypt it produced a noisy atob error on every unlock.
+      if (dataKey === '__adopted') continue;
       const raw = localStorage.getItem(name);
       if (!raw) continue;
       try {

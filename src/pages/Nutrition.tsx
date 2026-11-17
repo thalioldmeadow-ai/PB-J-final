@@ -31,15 +31,10 @@ const Nutrition: React.FC = () => {
   const [water, setWater] = useState(0); // Liters
   const waterGoal = 2.0;
 
-  // Calorie tracking settings
-  const [calorieGoal, setCalorieGoal] = useState<number>(() => {
-    const saved = localStorage.getItem('serene_calorie_goal');
-    return saved ? Number(saved) : 2200;
-  });
-  const [calorieTrackingEnabled, setCalorieTrackingEnabled] = useState<boolean>(() => {
-    const saved = localStorage.getItem('serene_calorie_tracking_enabled');
-    return saved !== 'false'; // Defaults to true
-  });
+  // Calorie tracking settings live in the encrypted vault, not plaintext
+  // localStorage. The defaults apply until the vault subscription delivers.
+  const [calorieGoal, setCalorieGoal] = useState<number>(2200);
+  const [calorieTrackingEnabled, setCalorieTrackingEnabled] = useState<boolean>(true);
 
   // UI state toggles
   const [showSettings, setShowSettings] = useState(false);
@@ -57,10 +52,38 @@ const Nutrition: React.FC = () => {
   useEffect(() => {
     const today = format(new Date(), 'yyyy-MM-dd');
     
-    const unsubHydration = storage.subscribe('serene_hydration', (data) => {
+    const unsubHydration = storage.subscribe(storage.key.HYDRATION, (data) => {
       const todayData = (data as any[]).find(h => h.date === today);
       setWater(todayData ? todayData.amount : 0);
     });
+
+    const unsubHealthSettings = storage.subscribe(storage.key.HEALTH_SETTINGS, (data) => {
+      const saved = (data as any[])[0];
+      if (!saved) return;
+      if (typeof saved.calorieGoal === 'number') setCalorieGoal(saved.calorieGoal);
+      if (typeof saved.calorieTrackingEnabled === 'boolean') {
+        setCalorieTrackingEnabled(saved.calorieTrackingEnabled);
+      }
+    });
+
+    // Move the old plaintext values into the encrypted collection once, then
+    // remove the plaintext copies.
+    void (async () => {
+      const legacyGoal = localStorage.getItem('serene_calorie_goal');
+      const legacyTracking = localStorage.getItem('serene_calorie_tracking_enabled');
+      if (legacyGoal !== null || legacyTracking !== null) {
+        const existing = await storage.getAll<any>(storage.key.HEALTH_SETTINGS);
+        if (existing.length === 0) {
+          await storage.replaceAll(storage.key.HEALTH_SETTINGS, [{
+            id: 'nutrition',
+            calorieGoal: legacyGoal !== null ? Number(legacyGoal) : 2200,
+            calorieTrackingEnabled: legacyTracking !== 'false',
+          }]);
+        }
+        localStorage.removeItem('serene_calorie_goal');
+        localStorage.removeItem('serene_calorie_tracking_enabled');
+      }
+    })().catch(() => undefined);
 
     const unsubMeals = storage.subscribe(storage.key.MEALS, (data) => {
       const dailyMeals = (data as Meal[]).filter(m => {
@@ -75,6 +98,7 @@ const Nutrition: React.FC = () => {
 
     return () => {
       unsubHydration();
+      unsubHealthSettings();
       unsubMeals();
     };
   }, []);
@@ -84,16 +108,16 @@ const Nutrition: React.FC = () => {
     const cappedAmount = Math.min(newAmount, 10); // Cap at 10L
 
     try {
-      const data = await storage.getAll<any>('serene_hydration');
+      const data = await storage.getAll<any>(storage.key.HYDRATION);
       const todayDoc = data.find(h => h.date === today);
       
       if (todayDoc) {
-        await storage.update('serene_hydration', todayDoc.id, { 
+        await storage.update(storage.key.HYDRATION, todayDoc.id, {
           amount: cappedAmount,
           updatedAt: new Date().toISOString()
         });
       } else {
-        await storage.add('serene_hydration', {
+        await storage.add(storage.key.HYDRATION, {
           uid: user?.uid || 'guest',
           date: today,
           amount: cappedAmount,
@@ -105,18 +129,28 @@ const Nutrition: React.FC = () => {
     }
   };
 
+  const saveHealthSettings = async (patch: { calorieGoal?: number; calorieTrackingEnabled?: boolean }) => {
+    const existing = await storage.getAll<any>(storage.key.HEALTH_SETTINGS);
+    const current = existing[0] ?? {
+      id: 'nutrition',
+      calorieGoal: 2200,
+      calorieTrackingEnabled: true,
+    };
+    await storage.replaceAll(storage.key.HEALTH_SETTINGS, [{ ...current, ...patch }]);
+  };
+
   const saveCalorieGoal = (val: string) => {
     const num = Number(val);
     if (!isNaN(num) && num >= 0) {
       setCalorieGoal(num);
-      localStorage.setItem('serene_calorie_goal', num.toString());
+      void saveHealthSettings({ calorieGoal: num });
     }
   };
 
   const toggleCalorieTracking = () => {
     const newVal = !calorieTrackingEnabled;
     setCalorieTrackingEnabled(newVal);
-    localStorage.setItem('serene_calorie_tracking_enabled', newVal.toString());
+    void saveHealthSettings({ calorieTrackingEnabled: newVal });
   };
 
   const handleAddMeal = async (e: React.FormEvent) => {

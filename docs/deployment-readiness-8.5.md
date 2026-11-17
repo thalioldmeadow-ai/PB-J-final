@@ -47,12 +47,10 @@ Run on 17 Nov 2026 from the Stage 8.5 worktree:
 | Check | Result |
 | --- | --- |
 | `npm run lint` (`tsc --noEmit`) | pass, 0 errors |
-| `npm run sync:crypto:test` | 28/28 pass |
+| `npm run sync:test` | 129/129 pass: crypto 38, engine 31, migration 25, protocol 17, rotation 18 |
 | `npm run sync:engine:test` | 31/31 pass |
-| `npm run sync:migration:test` | 25/25 pass |
-| `npm run sync:protocol:test` | 17/17 pass |
 | `npm run security:test` | 58/58 pass (all 13 migrations apply locally; 23/23 public tables have RLS) |
-| `npm run auth:test` / `auth:supabase:test` | 33/33 and 74/74 pass |
+| `npm run auth:test` / `auth:supabase:test` | 33/33 and 74/74 pass (earlier in this pass) |
 | `npm run storage:test`, `proxy:test`, `config:test`, `health:test`, `backup:test` | 18/18, 29/29, 25/25, 13/13, 47/47 pass |
 | `npm run build` | pass (Vite + esbuild production bundle) |
 
@@ -110,11 +108,14 @@ These are local unit/behavioural tests, not a database, browser or deployment te
 ## Known limitations
 
 - No hosted migration, deployment, real-data migration or two-device production test.
-- Key rotation re-encryption is not implemented, and there is no rotation helper; do not create a
-  second key version or delete old wraps yet.
+- Key rotation is implemented as a new DEK under the same recovery key and is resumable; see
+  `docs/stage-8.5-verification-report.md`. It is not database- or two-device-tested, old wraps are
+  retained, and recovery-key replacement is not implemented.
 - Device rows are metadata/enrolment only; cryptographic revocation needs rotation.
 - The live write bridge currently re-encrypts the whole changed collection, which is correct but
   creates extra revisions.
-- The Settings panel has not been visually checked in a browser during this stage.
+- The Settings panel was checked in a disposable legacy local account: it rendered, showed the
+  expected `unavailable` status, and lock/sign-in returned to the app. Setup, migration, rotation and
+  conflict states were not exercised because legacy auth has no Supabase sync session.
 - The `vault_records` RLS policies predate this stage and still rely on the existing
   `auth.uid() = user_id` rules; re-verify them on the disposable database.

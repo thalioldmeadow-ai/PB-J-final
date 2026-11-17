@@ -80,6 +80,36 @@ export const createUserKeyring = async (passphrase?: string): Promise<UserKeyrin
   return { dataKey, keyVersion, recoveryKey: recovery.text, wraps };
 };
 
+/**
+ * Create a new DEK for an existing recovery key. Used for rotation: the user
+ * keeps the same recovery key while records move to a new key version. Old
+ * wraps stay in place so mixed-version records remain readable during the
+ * resumable conversion.
+ */
+export const createRotatedKeyring = async (
+  recoveryKey: string,
+  keyVersion: number,
+): Promise<{ dataKey: CryptoKey; keyVersion: number; wraps: KeyWrap[] }> => {
+  if (!Number.isInteger(keyVersion) || keyVersion < 1 || keyVersion > 1000) {
+    throw new Error("Invalid key version");
+  }
+  const generated = await generateDataKey();
+  const raw = await exportDataKey(generated);
+  const dataKey = await importDataKey(raw);
+  const recoveryKek = await recoveryKeyToKek(recoveryKey);
+  return {
+    dataKey,
+    keyVersion,
+    wraps: [
+      {
+        method: "recovery",
+        keyVersion,
+        wrapped: await wrapDataKey(generated, recoveryKek, "recovery", keyVersion),
+      },
+    ],
+  };
+};
+
 export const unlockWithRecoveryKey = async (wrap: KeyWrap, recoveryKey: string): Promise<CryptoKey> => {
   if (wrap.method !== "recovery") throw new Error("Not a recovery-key wrap");
   return unwrapDataKey(wrap.wrapped, await recoveryKeyToKek(recoveryKey), "recovery", wrap.keyVersion);

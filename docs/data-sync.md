@@ -11,6 +11,7 @@
 | `src/sync/http.ts` | Same-origin `/api/sync` adapter and keyring calls |
 | `src/sync/protocol.ts` | Shared wire validation, row mapping, size limits |
 | `src/sync/migration.ts` | Deterministic legacy-collection migration planning and reporting |
+| `src/sync/rotation.ts` | Pure resumable per-record re-encryption for key rotation |
 | `src/sync/service.ts` | Browser lifecycle, setup/unlock, storage bridge, export, migration |
 | `server/sync.ts` | Authenticated pull/push/keyring routes using the user's token and RLS |
 
@@ -102,9 +103,9 @@ Request:
 
 ## Tests
 
-`npm run sync:test` runs four local suites with no network:
+`npm run sync:test` runs five local suites with no network:
 
-- crypto 28/28: round trip, wrong key, tamper, AAD mismatch, malformed envelopes, recovery key,
+- crypto 38/38: round trip, wrong key, tamper, AAD mismatch, malformed envelopes, recovery key,
   wrong recovery key, checksum, a body ending in `-`, passphrase, additional wrap, rotation, wrapping.
 - engine 31/31: initial upload/download, repeat sync, duplicate operation, offline queue, failed
   upload retry, interrupted sync, conflict preservation and both resolutions, tombstone, stale device.
@@ -112,6 +113,8 @@ Request:
   failure, original data untouched, completed retry.
 - protocol 17/17: envelope-only payloads, owner-field rejection, size/id/version limits, object and
   text-column row mapping, malformed JSON rejection.
+- rotation 18/18: mixed key versions, interruption/resume, skip converted records, decrypt/encrypt
+  failure and no-op.
 
 These are unit/behavioural tests with an in-memory remote, not a Supabase integration test.
 
@@ -121,4 +124,5 @@ These are unit/behavioural tests with an in-memory remote, not a Supabase integr
 - The migration has not been applied; see `docs/deployment-readiness-8.5.md`.
 - Two-account ownership isolation is enforced by RLS and session-derived ids but was not proven with a
   live database run in this stage.
-- Key rotation re-encryption is not implemented.
+- Key rotation is implemented and locally tested, but not exercised against a database or two real
+  devices. Old wraps are retained; recovery-key replacement and wrap cleanup are not implemented.

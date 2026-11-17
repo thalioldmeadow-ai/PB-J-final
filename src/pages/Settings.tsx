@@ -728,11 +728,12 @@ const Settings: React.FC = () => {
           </div>
 
           <p className="text-[10px] leading-relaxed text-muted-foreground">
-            Your account verifies AI access on the server. Everything you write is still scrambled
-            with your journal password before it is saved and never leaves this browser. Signing out
-            locks the journal again; anyone opening it has to know that password to read a single
-            entry. Your account password and journal password are separate: resetting the account
-            password does not re-encrypt or recover an existing local journal.
+            Your account verifies AI access on the server. Everything you write is scrambled with
+            your journal password before it is saved. If you enable encrypted sync, a separate
+            random key protects the uploaded copy; the server only receives ciphertext. Signing out
+            locks the journal again. Your account password and journal password are separate:
+            resetting the account password does not re-encrypt or recover an existing local
+            journal. Synced content is recoverable only with its recovery key or passphrase.
           </p>
 
           <form onSubmit={submitPasswordChange} className="border-t border-border pt-3 space-y-2">
@@ -908,17 +909,21 @@ const Settings: React.FC = () => {
             <h3 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Privacy policy</h3>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
               Everything you write in Serene Structure is encrypted on this device with a key derived
-              from your password and saved in this browser's local storage. Nothing is uploaded, no
-              analytics or advertising code runs in the app, and no third party receives your entries,
-              your name or your email. There is no server that could read them even if asked.
+              from your journal password and saved in this browser's local storage. If you enable
+              encrypted sync, records are encrypted again with a separate random key and only the
+              ciphertext is uploaded. No analytics or advertising code runs in the app, and no third
+              party receives your entries, your name or your email. The server cannot read synced
+              entries.
             </p>
           </div>
 
           <div className="border-t border-border pt-3 space-y-1.5">
             <h3 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">What is kept where</h3>
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Entries live in this browser profile only. Clearing site data, using private browsing, or
-              switching browsers removes your access to them. Recordings made with the microphone are
+              Entries live in this browser profile unless you explicitly enable encrypted sync, in
+              which case ciphertext is stored in your account. Clearing site data, using private
+              browsing, or switching browsers removes local access; synced records can be restored
+              only with the recovery key or passphrase. Recordings made with the microphone are
               turned into text on the device and are not stored as audio.
             </p>
           </div>
@@ -929,8 +934,9 @@ const Settings: React.FC = () => {
               This app is a personal organisation and wellbeing tool, not medical, dietary, mental health
               or financial advice. Calorie, cycle and budget figures are estimates you enter or that are
               calculated from your entries. You are responsible for the device and browser that hold your
-              data, and because the encryption key comes only from your password, a forgotten password
-              cannot be reset and the entries cannot be recovered. Use the app as it is, at your own risk.
+              data. A forgotten journal password cannot be reset, and local entries cannot be
+              recovered from it; synced entries require the separate recovery key or passphrase.
+              Use the app as it is, at your own risk.
             </p>
           </div>
 

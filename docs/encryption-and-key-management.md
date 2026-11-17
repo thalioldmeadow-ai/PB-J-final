@@ -48,6 +48,8 @@ two keys separate.
 - KDF metadata (salt and iteration count) is public; the passphrase is not stored.
 - A passphrase wrap can be added from an existing keyring by rewrapping the recovery wrap; the raw
   DEK is never exported to application code to do this.
+- Status: the service and tests support this, and Settings can unlock with a passphrase, but there is
+  no UI action to add one yet. Until that exists, ordinary users have only the recovery-key route.
 
 ### Device records
 
@@ -68,16 +70,26 @@ two keys separate.
 
 ## Rotation
 
-Rotation is **not implemented**. Records carry a `keyVersion` so a future job can introduce a new DEK
-without changing the record format. A complete rotation must:
+Rotation creates a **new DEK under the same recovery key** and converts records one at a time. It is
+implemented and resumable; it is not a same-DEK rewrap.
 
-1. create the new key version and publish its wraps,
-2. re-encrypt every record with the new key and AAD,
-3. verify every record,
-4. only then delete old wraps.
+1. Pull remote records so another device's records are included.
+2. Verify the supplied recovery key against the current recovery wrap.
+3. If any record is still on an older version, finish converting to the current version instead of
+   creating another version.
+4. Otherwise create key version `max(versions)+1`, publish its recovery wrap and device row, keep the
+   old wraps and old ciphertext, then queue each old-version record under the new version.
+5. A failed decrypt/encrypt is reported per record and does not block the rest. Previously converted
+   records are skipped on resume.
 
-There is no rotation helper in this stage. Do not create a second key version or delete old wraps
-until the re-encryption and verification job exists.
+`src/sync/rotation.ts` is the pure conversion helper and `tests/sync-rotation.test.ts` covers mixed
+versions, interruption/resume and encrypt/decrypt failures. Old wraps are intentionally retained;
+deleting them is a later cleanup step and requires proof that no records remain on the old version.
+
+Known limits: a real server interruption/concurrent rotation was not tested, and an offline old
+device can still write a record under the old version after a rotation. That record stays readable
+but needs a later conversion pass. Recovery-key replacement/revocation is not implemented; the
+schema stores one recovery wrap per version, so a safe atomic replacement flow is still required.
 
 ## Recovery model and approval
 

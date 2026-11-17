@@ -4,7 +4,7 @@ import { storage } from '../lib/storage';
 import { personalSync, type SyncLifecycle } from '../sync/service';
 
 const labels: Record<SyncLifecycle, string> = {
-  unavailable: 'Sign in with an account to enable encrypted sync.',
+  unavailable: 'Encrypted sync is unavailable for this sign-in method. It requires a Supabase-backed account.',
   setup_required: 'No encryption key exists for this account yet.',
   locked: 'Encrypted cache is locked on this device.',
   ready: 'Encrypted and up to date.',
@@ -20,11 +20,21 @@ const SyncSettings: React.FC = () => {
   const [busy, setBusy] = useState<string | null>(null);
   const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
   const [recoveryInput, setRecoveryInput] = useState('');
+  const [rotationKey, setRotationKey] = useState('');
+  const [conflicts, setConflicts] = useState<Array<{ id: string; collection: string; recordId: string }>>([]);
   const [passphrase, setPassphrase] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => personalSync.subscribe(setStatus), []);
+
+  useEffect(() => {
+    if (status !== 'conflict') {
+      setConflicts([]);
+      return;
+    }
+    void personalSync.getConflicts().then(setConflicts).catch(() => setConflicts([]));
+  }, [status]);
 
   const run = async (name: string, action: () => Promise<void>) => {
     setBusy(name);
@@ -180,6 +190,82 @@ const SyncSettings: React.FC = () => {
               <Shield className="h-3.5 w-3.5" /> {busy === 'migrate' ? 'Encrypting…' : 'Encrypt existing data'}
             </button>
           </div>
+        )}
+
+        {status === 'conflict' && conflicts.length > 0 && (
+          <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
+              {conflicts.length} record{conflicts.length === 1 ? '' : 's'} changed on two devices
+            </p>
+            {conflicts.map((conflict) => (
+              <div key={conflict.id} className="space-y-1 rounded-lg border border-amber-200 bg-white p-2">
+                <p className="break-all text-[10px] text-foreground">
+                  {conflict.collection} · {conflict.recordId}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => void run(`keep-${conflict.id}`, async () => {
+                      await personalSync.resolveConflict(conflict.id, 'local');
+                      setNotice('Kept this device’s version and uploaded it.');
+                    })}
+                    disabled={busy !== null}
+                    className="rounded-lg bg-amber-700 px-2 py-1.5 text-[9px] font-bold uppercase tracking-wider text-white disabled:opacity-40"
+                  >
+                    Keep this device
+                  </button>
+                  <button
+                    onClick={() => void run(`use-${conflict.id}`, async () => {
+                      await personalSync.resolveConflict(conflict.id, 'remote');
+                      setNotice('Using the version already synced.');
+                    })}
+                    disabled={busy !== null}
+                    className="rounded-lg border border-amber-300 px-2 py-1.5 text-[9px] font-bold uppercase tracking-wider text-amber-900 disabled:opacity-40"
+                  >
+                    Use synced version
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {status === 'ready' && (
+          <details className="pt-1">
+            <summary className="cursor-pointer text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Rotate encryption key
+            </summary>
+            <div className="mt-2 space-y-2">
+              <p className="text-[10px] leading-relaxed text-muted-foreground">
+                Creates a new random data key and re-encrypts every known record. The recovery key is
+                required. Old key versions stay available, so an interrupted rotation can be resumed;
+                this does not revoke a device that already holds the old key.
+              </p>
+              <input
+                type="password"
+                value={rotationKey}
+                onChange={(event) => setRotationKey(event.target.value)}
+                autoComplete="off"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-xs outline-none focus:border-primary"
+                placeholder="Recovery key"
+              />
+              <button
+                onClick={() => void run('rotate', async () => {
+                  const report = await personalSync.rotateDataKey(rotationKey.trim());
+                  setRotationKey('');
+                  setNotice(
+                    report.completed
+                      ? `Rotated to key version ${report.targetKeyVersion}; ${report.converted} records re-encrypted.`
+                      : `Rotation is incomplete: ${report.remaining ?? '?'} records remain and will resume next time.`,
+                  );
+                  if (report.failures.length > 0) setError(report.failures[0].error);
+                })}
+                disabled={busy !== null || rotationKey.trim().length === 0}
+                className="rounded-lg border border-border px-3 py-2 text-[10px] font-bold uppercase tracking-wider disabled:opacity-40"
+              >
+                {busy === 'rotate' ? 'Rotating…' : 'Rotate key'}
+              </button>
+            </div>
+          </details>
         )}
 
         {notice && <p className="text-[10px] text-emerald-700">{notice}</p>}

@@ -71,6 +71,38 @@ check("keyring exports a non-extractable data key", keyring.dataKey.extractable 
 
 const recoveryWrap = keyring.wraps.find((wrap) => wrap.method === "recovery");
 if (!recoveryWrap) throw new Error("missing recovery wrap");
+
+// Recovery-key format and normalisation. These checks are deliberately
+// separate from GCM authentication: a checksum only catches typos.
+const generatedKeys = new Set<string>();
+for (let i = 0; i < 50; i += 1) generatedKeys.add((await generateRecoveryKey()).text);
+check("recovery keys use fresh 256-bit randomness", generatedKeys.size === 50);
+check(
+  "whitespace around and inside a recovery key is ignored",
+  (await parseRecoveryKey(`  ${keyring.recoveryKey.slice(0, 8)} ${keyring.recoveryKey.slice(8)}  `)).length === 32,
+);
+await expectCode(
+  "invalid characters in a recovery key are rejected",
+  () => parseRecoveryKey(`${keyring.recoveryKey.slice(0, -1)}!`),
+  "invalid_recovery_key",
+);
+await expectCode(
+  "a truncated recovery key is rejected",
+  () => parseRecoveryKey(keyring.recoveryKey.slice(0, -8)),
+  "invalid_recovery_key",
+);
+await expectCode(
+  "an uppercased recovery key is rejected as a different key",
+  () => parseRecoveryKey(keyring.recoveryKey.toUpperCase()),
+  "invalid_recovery_key",
+);
+const otherValidKey = await generateRecoveryKey();
+await expectCode(
+  "a different valid recovery key fails cryptographic authentication",
+  () => unlockWithRecoveryKey(recoveryWrap, otherValidKey.text),
+  "decryption_failed",
+);
+
 const unlocked = await unlockWithRecoveryKey(recoveryWrap, keyring.recoveryKey);
 const firstEnvelope = await encryptRecord(keyring.dataKey, { note: "hello" }, aad);
 const unlockedPlain = await decryptRecord<{ note: string }>(unlocked, firstEnvelope, aad);
@@ -124,6 +156,33 @@ const extraWrap = await addPassphraseWrap(keyring, keyring.recoveryKey, "another
 check("an additional passphrase wrap can be added", extraWrap.method === "passphrase");
 const extraKey = await unlockWithPassphrase(extraWrap, "another explicit passphrase");
 check("additional wrap unlocks the same key", (await decryptRecord<{ note: string }>(extraKey, firstEnvelope, aad)).note === "hello");
+
+// The passphrase and recovery key are independent KEKs for the same DEK.
+// Losing either one still leaves the other route usable; both depend on the
+// user-held secret, not the account password.
+const dualRecovery = passKeyring.wraps.find((wrap) => wrap.method === "recovery");
+const dualPassphrase = passKeyring.wraps.find((wrap) => wrap.method === "passphrase");
+if (!dualRecovery || !dualPassphrase) throw new Error("missing dual wraps");
+const dualEnvelope = await encryptRecord(passKeyring.dataKey, { route: "dual" }, aad);
+const viaRecovery = await unlockWithRecoveryKey(dualRecovery, passKeyring.recoveryKey);
+const viaPassphrase = await unlockWithPassphrase(dualPassphrase, passphrase);
+check(
+  "recovery key alone decrypts the record",
+  (await decryptRecord<{ route: string }>(viaRecovery, dualEnvelope, aad)).route === "dual",
+);
+check(
+  "passphrase alone decrypts the same record",
+  (await decryptRecord<{ route: string }>(viaPassphrase, dualEnvelope, aad)).route === "dual",
+);
+await expectCode(
+  "a wrong recovery key does not affect the passphrase route",
+  () => unlockWithRecoveryKey(dualRecovery, otherValidKey.text),
+  "decryption_failed",
+);
+check(
+  "the passphrase route still works after a failed recovery attempt",
+  (await decryptRecord<{ route: string }>(viaPassphrase, dualEnvelope, aad)).route === "dual",
+);
 
 // ----------------------------------------------------------- key rotation
 const rotatedKey = await generateDataKey();

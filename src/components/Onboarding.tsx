@@ -204,16 +204,17 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
                 <p className="text-xs text-muted-foreground leading-relaxed px-2 font-serif">
                   A peaceful space to plan routines, track your health, write reflections and keep
-                  what matters. Your journal is locked with your own password and never leaves this
-                  device.
+                  what matters. Your journal is locked with your own password and stays on this
+                  device unless you enable encrypted sync.
                 </p>
 
                 <div className="p-3 rounded-2xl bg-card/70  border border-amber-950/10  flex items-start gap-3 text-left">
                   <ShieldCheck className="w-4 h-4 text-emerald-600 flex-shrink-0 mt-0.5" />
                   <p className="text-[10px] leading-relaxed text-muted-foreground">
-                    Your journal never leaves this device. A verified account protects your AI
-                    credits and limits abuse; your journal stays encrypted here. If you forget your
-                    journal password, the entries cannot be recovered.
+                    Your journal stays encrypted here. A verified account protects your AI credits
+                    and limits abuse. Encrypted sync is optional and uploads ciphertext only; its
+                    recovery key is separate from your account password. If you forget your journal
+                    password, local entries cannot be recovered from it.
                   </p>
                 </div>
 
@@ -399,8 +400,8 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                     {isSignUp ? 'Already have an account? Sign in' : "New here? Create an account"}
                   </button>
                   <p className="text-[9px] text-muted-foreground/70 leading-relaxed px-2">
-                    Your account verifies AI access. Your journal stays encrypted in this browser
-                    with its own password.
+                    Your account verifies AI access. Your journal stays encrypted with its own
+                    password; encrypted sync is optional and separate.
                   </p>
                 </div>
               </motion.div>
