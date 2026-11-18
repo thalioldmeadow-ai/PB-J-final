@@ -7,8 +7,13 @@
  *
  * The checks are deliberately about *design* facts recorded in the migrations:
  * tables present with RLS, the append-only trigger, the phase 6 RPCs, the
- * revoked TRUNCATE/MAINTAIN, the sync policies and ledger grants, and the full
- * migration-14 privilege matrix.
+ * revoked TRUNCATE/MAINTAIN, the sync policies, and the full migration-14
+ * privilege matrix (functions, default ACLs, sequences, ledger grants).
+ *
+ * Group boundaries follow ownership: migration 13 cannot remove the ledger's
+ * UPDATE/DELETE on a hosted project, because those come from Supabase's platform
+ * default table ACL and are revoked by migration 14. So group 13 asserts only
+ * what migration 13 owns, and the ledger grant matrix belongs to group 14.
  */
 
 import { GROUPS, type GroupVerification } from "./migrate-core";
@@ -127,14 +132,6 @@ export const verifyGroup = async (query: Query, group: string): Promise<GroupVer
         "anon holds nothing on the sync tables",
       ),
     );
-    results.push(
-      await count(
-        query,
-        "count(*) from information_schema.role_table_grants where table_schema = 'public' and table_name = 'vault_sync_operations' and grantee = 'authenticated' and privilege_type in ('UPDATE','DELETE')",
-        0,
-        "the sync ledger is select + insert for authenticated",
-      ),
-    );
   }
 
   if (index === 5) {
@@ -164,6 +161,24 @@ export const verifyGroup = async (query: Query, group: string): Promise<GroupVer
                 count(*)::text as detail
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
           where n.nspname = 'public'`,
+      ),
+    );
+    results.push(
+      await check(
+        query,
+        "the sync ledger is select + insert for authenticated",
+        `select coalesce(
+                  (select count(*) from information_schema.role_table_grants
+                    where table_schema = 'public' and table_name = 'vault_sync_operations'
+                      and grantee = 'authenticated' and privilege_type in ('SELECT','INSERT')) = 2
+              and (select count(*) from information_schema.role_table_grants
+                    where table_schema = 'public' and table_name = 'vault_sync_operations'
+                      and grantee = 'authenticated' and privilege_type not in ('SELECT','INSERT')) = 0,
+                false) as ok,
+               (select string_agg(privilege_type, ',' order by privilege_type)
+                  from information_schema.role_table_grants
+                 where table_schema = 'public' and table_name = 'vault_sync_operations'
+                   and grantee = 'authenticated') as detail`,
       ),
     );
     results.push(

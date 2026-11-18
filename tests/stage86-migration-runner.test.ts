@@ -209,6 +209,33 @@ try {
     for (const entry of checks) check(`[verify] ${entry.name}`, entry.ok, entry.detail);
   }
 
+  // ---- group boundaries under Supabase's platform default table ACL, which
+  // grants the ledger UPDATE/DELETE. Migration 13 cannot remove those grants, so
+  // group 13 must pass anyway and group 14 must fail until it revokes them.
+  await after.query(`grant update, delete on public.vault_sync_operations to authenticated`);
+  const syncUnderDefaults = await verifyGroup(catalogQuery, "personal data sync (13)");
+  check(
+    "group 13 passes while the platform default still grants ledger writes",
+    syncUnderDefaults.length > 0 && syncUnderDefaults.every((entry) => entry.ok),
+    syncUnderDefaults.filter((entry) => !entry.ok),
+  );
+  const hardenUnderDefaults = await verifyGroup(catalogQuery, "privilege hardening (14)");
+  const ledgerUnderDefaults = hardenUnderDefaults.find(
+    (entry) => entry.name === "the sync ledger is select + insert for authenticated",
+  );
+  check(
+    "group 14 fails while the platform default still grants ledger writes",
+    ledgerUnderDefaults?.ok === false,
+    ledgerUnderDefaults?.detail,
+  );
+  await after.query(`revoke update, delete on public.vault_sync_operations from authenticated`);
+  const hardenAfterRevoke = await verifyGroup(catalogQuery, "privilege hardening (14)");
+  check(
+    "group 14 passes once the ledger is select + insert",
+    hardenAfterRevoke.length > 0 && hardenAfterRevoke.every((entry) => entry.ok),
+    hardenAfterRevoke.filter((entry) => !entry.ok),
+  );
+
   // ---- resume: recorded versions are skipped, not re-run
   const resume = await (async () => {
     const client = connect("postgres");

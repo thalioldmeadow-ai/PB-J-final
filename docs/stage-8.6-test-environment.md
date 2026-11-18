@@ -183,7 +183,7 @@ Two limits are recorded rather than hidden:
 npm run stage86:migrations:audit     # 92 static checks, no network
 npm run stage86:migrations:test      # 27 checks on embedded PostgreSQL, no network
 npm run stage86:hardening:test       # 69 privilege checks with Supabase's default ACL simulated
-npm run stage86:runner:test          # 47 checks: per-file transactions, abort, resume, group SQL
+npm run stage86:runner:test          # 50 checks: per-file transactions, abort, resume, group SQL, group 13/14 boundary under the platform default ACL
 npm run security:test                # existing full migration/RLS replay
 ```
 
