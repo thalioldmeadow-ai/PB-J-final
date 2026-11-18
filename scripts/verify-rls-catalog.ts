@@ -351,11 +351,20 @@ try {
   );
 
   const authGrants = grantRows.filter((row) => row.grantee === "authenticated");
+  // Tables the signed-in user is meant to write through PostgREST, each guarded
+  // by an own-row policy: the profile row and the end-to-end-encrypted vault.
+  // Migration 13 grants vault_key_wraps/vault_devices full row writes and the
+  // sync ledger select + insert; migration 14 keeps the ledger append-only.
+  const userWritableTables = [
+    "profiles",
+    "vault_records",
+    "vault_key_wraps",
+    "vault_devices",
+    "vault_sync_operations",
+  ];
   // Row writes only. TRUNCATE/REFERENCES/TRIGGER are audited separately below.
   const financialWrites = authGrants.filter(
-    (row) =>
-      /\b(INSERT|UPDATE|DELETE)\b/.test(row.privileges) &&
-      !["profiles", "vault_records"].includes(row.table_name),
+    (row) => /\b(INSERT|UPDATE|DELETE)\b/.test(row.privileges) && !userWritableTables.includes(row.table_name),
   );
   record(
     "Authenticated role cannot write financial tables",
