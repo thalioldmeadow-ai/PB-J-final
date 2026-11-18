@@ -334,3 +334,88 @@ Remaining gaps: no in-app way to resend a verification email once signed in (the
 and status page cover it), and the "Verified account" badge is static — acceptable while every
 account must be confirmed to sign in, but it must read real state if unverified sessions are
 ever allowed.
+
+## Stage 8.6 privilege hardening (prepared 17 November 2026, not applied)
+
+Migration 14 (`supabase/migrations/20261118000100_harden_privilege_defaults.sql`) closes the gap a
+fresh Supabase project exposed and this document's earlier hosted runs could not show. Supabase's
+platform default ACL grants `EXECUTE` on every new function directly to `anon` and `authenticated`.
+The earlier migrations end each function with `revoke all … from public`, which removes the `PUBLIC`
+grant but leaves those direct role grants in place. Local PGlite replays have no such default ACL,
+so they passed. Migration 14 therefore starts by revoking `EXECUTE` from `PUBLIC`, `anon` and
+`authenticated` on every existing function, then re-grants only what is justified.
+
+**Not applied to any hosted project.** Every check below is a local replay with Supabase's default
+ACL simulated first (`npm run stage86:hardening:test`), not hosted evidence.
+
+### Function permission matrix after migration 14
+
+| Role | EXECUTE |
+| --- | --- |
+| `anon` | none, on any function in `public` |
+| `authenticated` | `is_admin()` only |
+| `service_role` | every function in `public` (explicit grant, not a platform default) |
+| `PUBLIC` | none on any function created by a migration |
+
+`is_admin()` is the one retained API-role grant, and it is deliberate: `SECURITY DEFINER`, answers
+only for `auth.uid()`, returns whether the caller is in `admin_users`, leaks nothing about another
+account and mutates nothing. `scripts/verify-two-account-rls.ts` calls it with a real signed-in
+session and `security:rls-catalog` asserts it stays callable. Everything else — `reserve_credits`,
+`settle_credits`, `refund_credits`, `import_legacy_wallet`, `apply_revenuecat_event`,
+`admin_adjust_credits`, `admin_credit_settings_update`, `admin_credit_management`,
+`admin_credit_user_detail`, `admin_credit_adjustment`, `admin_reconcile_credit_request`,
+`admin_reconcile_ai_spend`, `admin_financial_overview`, `admin_supabase_overview`,
+`admin_ai_analytics`, `record_admin_audit`, `is_admin_for`, the trigger functions and the wallet
+helpers — is service-role only.
+
+### Table and sequence matrix
+
+| Object | `anon` | `authenticated` |
+| --- | --- | --- |
+| every public table | no privilege | `SELECT` (RLS decides rows) |
+| `profiles` | none | `SELECT`, column-level `UPDATE (display_name, age_band, settings, updated_at)` |
+| `vault_records`, `vault_key_wraps`, `vault_devices` | none | `SELECT, INSERT, UPDATE, DELETE` under owner policies |
+| `vault_sync_operations` | none | `SELECT, INSERT` only — no `UPDATE`, no `DELETE` |
+| `ai_spend_rejections`, `legacy_credit_imports` | none | no privilege |
+| every public sequence | none | none |
+| `TRUNCATE`, `REFERENCES`, `TRIGGER`, `MAINTAIN` | none | none |
+
+Default ACLs owned by the migration role (`postgres`): functions grant only `service_role`; tables
+grant `authenticated` `SELECT` and `service_role` all; sequences grant only `service_role`. A future
+table can no longer inherit `INSERT/UPDATE/DELETE` for signed-in users, which is how the sync ledger
+acquired its `UPDATE`/`DELETE`.
+
+### Regression coverage
+
+`tests/stage86-hardening.test.ts` (69 checks) installs Supabase's default table, sequence and
+function ACLs, proves the function leak exists before migration 14, then applies all 14 migrations
+and checks:
+
+- the full function matrix, including 11 escalation attempts by `authenticated` and `anon`;
+- the table matrix, the four dangerous privileges and every sequence;
+- RLS owner isolation for `vault_records` and `vault_sync_operations`, a foreign-row insert
+  refused by the owner policy, and ledger `UPDATE`/`DELETE` refused by privilege;
+- legitimate `service_role` operations: `create_profile_and_wallet`, `ensure_wallet`,
+  `admin_financial_overview` and full table access;
+- future function, table and sequence defaults;
+- idempotency, the down file (which restores the escalation state and is marked unsafe), and
+  re-application.
+
+Static coverage: `stage86:migrations:audit` (92 checks) fails if any migration defines a function
+without a matching `revoke all … from public`, if migration 14 grants anything to `anon`, or if the
+hardening migration loses one of its revokes. `security:rls-catalog` gained four hosted checks: no
+anon-executable function, only `is_admin()` executable by `authenticated`, and the three default-ACL
+rules, plus a `BLOCKED` record when another role owns a default ACL that still grants function
+`EXECUTE`.
+
+### Residual limits
+
+- PostgreSQL cannot express “PUBLIC has nothing” in a materialised function default ACL, so a new
+  function still inherits the built-in `PUBLIC EXECUTE`. The repository control is the per-migration
+  `revoke all … from public`, enforced by the static audit; the catalog audit fails if any public
+  function is anon-executable.
+- The `supabase_admin` default ACL cannot be altered by `postgres` (not a member). A function or
+  table created by that role still inherits the platform grant. Keep public DDL in migrations.
+- Nothing here has run against a hosted project. The hosted matrix stays unverified until the
+  owner approves applying migrations 1–14 to the disposable project and the catalog audit is
+  re-run there.

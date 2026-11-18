@@ -25,6 +25,8 @@ Apply in filename order:
 10. `migrations/20261110000100_revoke_unnecessary_privileges.sql` — **applied 10 Nov 2026**
 11. `migrations/20261110000200_audit_log_account_deletion.sql` — **applied 10 Nov 2026**
 12. `migrations/20261110000300_revoke_maintain.sql` — **applied 14 Nov 2026**
+13. `migrations/20261117000100_personal_data_sync.sql` — **prepared, not applied**
+14. `migrations/20261118000100_harden_privilege_defaults.sql` — **prepared, not applied**
 
 With the Supabase CLI linked to a project (the CLI may prompt for the database password):
 
@@ -32,6 +34,45 @@ With the Supabase CLI linked to a project (the CLI may prompt for the database p
 npx supabase link --project-ref PROJECT_REF
 npx supabase db push --remote
 ```
+
+Stage 8.6 uses a **separate disposable project**, never the production-linked project. Prepare it
+with `.env.stage86-test` and read `docs/stage-8.6-test-environment.md` before applying anything:
+
+```bash
+cp .env.stage86-test.example .env.stage86-test
+chmod 600 .env.stage86-test
+npm run stage86:check                 # offline target validation
+npm run stage86:migrations:audit      # static migration review
+npm run stage86:migrations:test       # embedded PostgreSQL replay
+```
+
+Migration 13 is prepared but not applied to any hosted project. Do not use `supabase db push` until the
+owner has approved the disposable target and the exact URL confirmation has been displayed.
+
+### Applying the chain with the Stage 8.6 runner
+
+`psql` is not installed here, and `supabase db push` applies several files in one audited-hard-to-read
+run. The reviewed executor is `scripts/stage86/apply-migrations.ts`:
+
+```bash
+STAGE86_CONFIRM_TARGET="https://<test-ref>.supabase.co" npm run stage86:migrate:plan
+STAGE86_CONFIRM_TARGET="https://<test-ref>.supabase.co" npm run stage86:migrate:apply
+```
+
+It validates the disposable target through `scripts/stage86/target.ts`, checks the connected identity
+before every file, applies one file per transaction with stop-on-error, verifies each group, and skips
+versions already in `supabase_migrations.schema_migrations`, so a rerun resumes. History rows are
+written only through the CLI:
+
+```bash
+npx supabase migration repair --status applied <version...> --remote="$SUPABASE_DB_URL" --yes
+```
+
+That command writes history only and creates the CLI's own table
+(`version text primary key`, `statements text[]`, `name text`). Never insert history rows by hand.
+Always pass `--remote="$SUPABASE_DB_URL"`: this checkout's `supabase/.temp/project-ref` is the
+production ref, so a bare `--remote` targets production. Procedural details and verification queries:
+`docs/stage-8.6-test-environment.md`.
 
 ## Security verification
 

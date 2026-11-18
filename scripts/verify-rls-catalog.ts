@@ -418,6 +418,110 @@ try {
       : "authenticated cannot execute is_admin(); the app's own admin check relies on it",
   );
 
+  // Supabase's platform default ACL grants EXECUTE to anon and authenticated on
+  // every new function. Revoking PUBLIC does not remove those direct grants, so
+  // this catches a function that inherited them.
+  const anonExecutable = await query<{ signature: string }>(`
+    select p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' as signature
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'EXECUTE')
+    order by signature
+  `);
+  record(
+    "No public function is executable by anon",
+    anonExecutable.length === 0 ? "PASS" : "FAIL",
+    anonExecutable.length === 0
+      ? "no anon-executable function in schema public"
+      : `anon can execute: ${anonExecutable.map((row) => row.signature).join(", ")}`,
+  );
+
+  const authenticatedExecutable = await query<{ routine_name: string }>(`
+    select distinct p.proname as routine_name
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'EXECUTE')
+    order by routine_name
+  `);
+  const unexpectedAuthenticated = authenticatedExecutable.filter((row) => row.routine_name !== "is_admin");
+  record(
+    "Only is_admin() is executable by authenticated",
+    unexpectedAuthenticated.length === 0 ? "PASS" : "FAIL",
+    unexpectedAuthenticated.length === 0
+      ? "authenticated can execute exactly is_admin()"
+      : `additional functions: ${unexpectedAuthenticated.map((row) => row.routine_name).join(", ")}`,
+  );
+
+  // Default ACLs decide what future objects inherit.
+  const defaultAclRows = await query<{
+    owner: string;
+    objtype: string;
+    grantee: string;
+    privileges: string;
+  }>(`
+    select d.defaclrole::regrole::text as owner,
+           d.defaclobjtype as objtype,
+           coalesce(r.rolname, 'PUBLIC') as grantee,
+           string_agg(a.privilege_type, ',' order by a.privilege_type) as privileges
+    from pg_default_acl d
+    join pg_namespace n on n.oid = d.defaclnamespace
+    cross join lateral aclexplode(d.defaclacl) a
+    left join pg_roles r on r.oid = a.grantee
+    where n.nspname = 'public'
+    group by 1, 2, 3
+    order by 1, 2, 3
+  `);
+  const ownDefaults = defaultAclRows.filter((row) => row.owner === "postgres");
+  const foreignDefaults = defaultAclRows.filter((row) => row.owner !== "postgres");
+  const apiRoles = ["anon", "authenticated"];
+
+  const functionDefaultLeaks = ownDefaults.filter(
+    (row) => row.objtype === "f" && apiRoles.includes(row.grantee),
+  );
+  record(
+    "Future functions do not default to anon/authenticated EXECUTE",
+    functionDefaultLeaks.length === 0 ? "PASS" : "FAIL",
+    functionDefaultLeaks.length === 0
+      ? "the postgres function default ACL has no anon or authenticated entry"
+      : functionDefaultLeaks.map((row) => `${row.grantee}=${row.privileges}`).join(", "),
+  );
+
+  const sequenceDefaultLeaks = ownDefaults.filter(
+    (row) => row.objtype === "S" && apiRoles.includes(row.grantee),
+  );
+  record(
+    "Future sequences do not default to anon/authenticated privileges",
+    sequenceDefaultLeaks.length === 0 ? "PASS" : "FAIL",
+    sequenceDefaultLeaks.length === 0
+      ? "the postgres sequence default ACL has no anon or authenticated entry"
+      : sequenceDefaultLeaks.map((row) => `${row.grantee}=${row.privileges}`).join(", "),
+  );
+
+  const tableDefaultLeaks = ownDefaults.filter(
+    (row) =>
+      row.objtype === "r" &&
+      (row.grantee === "anon" ||
+        (row.grantee === "authenticated" && /\b(INSERT|UPDATE|DELETE)\b/.test(row.privileges))),
+  );
+  record(
+    "Future tables do not default to anon access or authenticated writes",
+    tableDefaultLeaks.length === 0 ? "PASS" : "FAIL",
+    tableDefaultLeaks.length === 0
+      ? "the postgres table default ACL grants anon nothing and authenticated no row writes"
+      : tableDefaultLeaks.map((row) => `${row.grantee}=${row.privileges}`).join(", "),
+  );
+
+  if (foreignDefaults.some((row) => row.objtype === "f" && apiRoles.includes(row.grantee))) {
+    record(
+      "Platform-owned default ACLs are outside the migration role's control",
+      "BLOCKED",
+      `another role owns public default ACLs that still grant function EXECUTE: ${foreignDefaults
+        .filter((row) => row.objtype === "f" && apiRoles.includes(row.grantee))
+        .map((row) => `${row.owner}:${row.grantee}`)
+        .join(", ")}. Objects created by that role inherit the grant; keep public DDL in migrations.`,
+    );
+  }
+
   // --------------------------------------------------------------- output
   const policiesByTable = new Map<string, string[]>();
   for (const row of policyRows) {

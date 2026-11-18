@@ -21,6 +21,9 @@ let envFileLoaded = false;
 export const loadLocalEnv = (): void => {
   if (envFileLoaded) return;
   envFileLoaded = true;
+  // The Stage 8.6 launcher has already parsed and validated its explicit
+  // `.env.stage86-test` file. Never let a normal `.env` overwrite that target.
+  if (process.env.STAGE86_TEST_PROJECT === "true") return;
   const allowed = process.env.ALLOW_LOCAL_ENV_FILE === "true" || !isProductionRuntime();
   if (!allowed || typeof process.loadEnvFile !== "function") return;
   try {

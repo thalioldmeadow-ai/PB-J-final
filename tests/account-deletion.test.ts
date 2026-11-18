@@ -168,7 +168,7 @@ try {
   for (const migration of migrations) {
     await exec(fs.readFileSync(path.join(migrationDir, migration), "utf8"));
   }
-  check("all migration files apply", migrations.length === 12, migrations);
+  check("all migration files apply", migrations.length === 14, migrations);
 
   await asRoot();
   const triggerPresent = await one<{ name: string | null }>(`

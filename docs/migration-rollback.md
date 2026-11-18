@@ -191,3 +191,51 @@ tables, columns, functions, policies, triggers, constraints, indexes and sequenc
 `schema_changed_by_migration = no`. That is a harness limitation, recorded here; the privilege
 rehearsal above is the evidence for migration 12. Extending the fingerprint to include
 `relacl`/`pg_default_acl` would make the harness able to prove privilege migrations.
+
+## Migration 14 — `20261118000100_harden_privilege_defaults.sql` (prepared 17 Nov 2026)
+
+Privilege-only. It revokes `EXECUTE` from `PUBLIC`, `anon` and `authenticated` on every existing
+function in `public`, re-grants `service_role` explicitly, re-grants `authenticated` only
+`public.is_admin()`, rewrites the `postgres` default ACL for functions, sequences and tables, and
+revokes `UPDATE`/`DELETE` on `public.vault_sync_operations` from `authenticated`.
+
+Its down file (`supabase/rollback/20261118000100_harden_privilege_defaults.down.sql`) **restores the
+privilege-escalation state**: `EXECUTE` on every function for `anon` and `authenticated`, full
+sequence access for both, the `anon` table default, `INSERT/UPDATE/DELETE` defaults for
+`authenticated`, and ledger `UPDATE`/`DELETE`. It is marked unsafe in the file header and must only
+be applied to a disposable project during a rehearsal. No data is touched by either direction.
+
+Rehearsed locally on 17 November 2026 with Supabase's platform default ACLs simulated before the
+chain (`npm run stage86:hardening:test`, 69 checks): all 14 migrations apply, the pre-hardening leak
+is reproduced, the matrix is correct afterwards, the migration is idempotent, the down file restores
+the prior grants and defaults, and re-applying the up file restores the hardening with no row
+change. `scripts/rehearse-migration-rollback.sh` cannot prove it: its fingerprint covers tables,
+columns, functions, policies, triggers, constraints, indexes and sequences, **not ACLs**, so a
+grant-only migration reports `schema_changed_by_migration = no`. That is the same harness limitation
+recorded for migration 12; the privilege rehearsal is the evidence.
+
+### History bookkeeping for migration 14
+
+The history row is not removed by the down file. After applying the down file:
+
+```bash
+npx supabase migration repair --status reverted 20261118000100 \
+  --remote="$SUPABASE_DB_URL" --yes
+```
+
+That deletes only the `version` row (verified on CLI 3.0.0 against a throwaway cluster); it does not
+run SQL. Never delete or insert history rows by hand, and never pass a bare `--remote` from this
+checkout — `supabase/.temp/project-ref` holds the production ref, so the URL must be explicit.
+Re-applying the up migration afterwards needs the same `--status applied` row again, or the next
+`db push`/runner run will consider it pending.
+
+## Known limits (updated for migration 14)
+
+- Only migrations 9, 10, 11, 12, 13 and 14 have down files. Migrations 1–8 create the data-bearing
+  schema; use the restore path.
+- The `supabase_admin` default ACL is outside the migration role's control; objects created by that
+  role still inherit Supabase's platform grants. Keep public DDL in migrations and re-run
+  `npm run security:rls-catalog` afterwards.
+- PostgreSQL re-applies the built-in `PUBLIC EXECUTE` to a newly created function even when the
+  default ACL has no `PUBLIC` entry. Keep the per-function `revoke all … from public` convention;
+  the static audit enforces it.

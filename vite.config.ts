@@ -4,9 +4,16 @@ import path from 'path';
 import {defineConfig, loadEnv} from 'vite';
 
 export default defineConfig(({mode}) => {
-  const env = loadEnv(mode, '.', '');
+  // Stage 8.6 must not let Vite read the root `.env` (which may contain the
+  // production VITE_SUPABASE_* values) into the browser bundle. The explicit
+  // Stage 8.6 environment is already validated by the launcher.
+  const envDir = process.env.STAGE86_TEST_PROJECT === 'true'
+    ? path.resolve(__dirname, '.stage86')
+    : '.';
+  const env = loadEnv(mode, envDir, '');
   return {
     base: mode === 'production' ? './' : '/',
+    envDir,
     define: {
       'process.env': {},
     },

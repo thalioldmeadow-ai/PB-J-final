@@ -92,6 +92,9 @@ vite.config.*.timestamp-*
 # 4. Local application data
 # -----------------------------------------------------------------------------
 
+# Stage 8.6 disposable Supabase test workspace (env file, data and evidence).
+/.stage86/
+
 # Runtime JSON ledgers and local databases.
 # The data/ directory itself is not ignored, so source files, README files and
 # reviewed schemas/examples can still be tracked explicitly.
