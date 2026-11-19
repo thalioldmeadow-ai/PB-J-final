@@ -426,6 +426,7 @@ Both fixtures were then deleted through the same route, leaving 0 auth users and
 
 - Run the catalog audit with `npm run stage86:rls`. `security:rls-catalog` loads `.env`, which holds
   production values, so it audits production instead of the disposable project.
+- Run the schema audit with `npm run stage86:schema` (read-only; see below).
 - Signed-out `/api/sync/pull`, `/push`, `/keyring` return 401.
 - A foreign `Origin` mutation returns 403.
 - Keyring POST with `user_id`/`userId` in the body is rejected.
@@ -433,6 +434,50 @@ Both fixtures were then deleted through the same route, leaving 0 auth users and
 - Wrong recovery key, wrong passphrase, tampered ciphertext and moved record fail closed.
 - The server never logs recovery keys, passphrases, DEKs, plaintext records or session tokens.
 - The test project has no real data and no production redirect URLs.
+
+### Public-schema audit (19 Nov 2026)
+
+The RLS audit covers tables, policies, grants and function privileges. It does not compare columns,
+keys, foreign keys, indexes or function bodies, so a hosted database could differ structurally from
+the repository while every earlier check passed. `npm run schema:catalog` closes that gap:
+
+1. replay all 15 migrations into a fresh embedded PostgreSQL schema (the bootstrap supplies only the
+   `auth.users` identity table, `auth.uid()` and the three API roles);
+2. snapshot both catalogs with the same queries;
+3. compare tables, columns and types/nullability, primary, unique and check constraints, foreign keys
+   with their delete/update rules, indexes, triggers, function signatures and bodies, and sequences.
+
+The Stage 8.6 wrapper is `npm run stage86:schema`; it loads the disposable target, requires the exact
+`STAGE86_CONFIRM_TARGET`, refuses production and opens `BEGIN READ ONLY`. `.env` is not loaded when a
+Stage 8.6 target is active, so the audit cannot fall back to production credentials.
+
+```
+STAGE86_CONFIRM_TARGET="https://bzexlprowonjnlofbetm.supabase.co" npm run stage86:schema
+```
+
+Result on `PBJ-Stage86-Test` (PostgreSQL 17.12, read-only): every area matched, with no differences.
+
+| Area | Replay | Hosted | Result |
+| --- | --- | --- | --- |
+| Public tables | 23 | 23 | PASS |
+| Columns, types and nullability | 227 | 227 | PASS |
+| Primary, unique and check constraints | 154 | 154 | PASS |
+| Foreign keys and delete rules | 28 | 28 | PASS |
+| Indexes | 59 | 59 | PASS |
+| Triggers | 10 | 10 | PASS |
+| Functions and signatures | 34 | 34 | PASS |
+| Sequences | 0 | 0 | PASS |
+
+Function bodies are compared by a hash of the normalised `prosrc`, so a hosted function that drifted
+from the repository fails even when its signature matches. The comparison code is tested offline by
+`npm run schema:catalog:test` 19/19, which asserts the replay inventory (23 tables, cascade and
+set-null foreign keys, composite primary keys, named unique constraints, the partial active-device
+index, the append-only trigger) and proves the differ reports a dropped column, a missing or
+unexpected table, a changed delete rule and a changed function body.
+
+**Scope:** this ran against the disposable project, which is the only hosted database with the full
+15-migration chain. The production-connected project still has no read-only URL (8.3.7) and runs an
+earlier migration set. No hosted setting, object or row was changed; the audit only reads.
 
 ## Safety checklist before execution
 
