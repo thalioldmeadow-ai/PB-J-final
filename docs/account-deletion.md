@@ -143,6 +143,14 @@ system tombstone. Evidence columns (action, metadata, success, request id, times
 before and after. Deleting an account therefore keeps the fact that an administrator acted, without
 retaining who was deleted.
 
+## Test gaps and whether they matter
+
+| Gap | Position |
+| --- | --- |
+| Closing the tab mid-request | Not required by the roadmap. The risky case is a lost response after the server acted, which is covered: the client keeps its data, shows the “did not confirm” message, and a retry is idempotent because a missing auth user is treated as deleted. Closing the tab only loses the local cleanup step, which the next sign-in completes. |
+| A genuinely expired Supabase access token | The JWKS verifier rejects expired tokens and the session refreshes an expired access token (covered by `security:admin` and `auth:supabase` tests). The live deletion run used a revoked/deleted session, which exercises the same `401` branch. No separate live expiry wait is required by Section 2. |
+| Password step-up before deletion | Not required by the current roadmap. Change-password already requires the current password; deletion relies on a live session plus the typed word. This is recorded as an optional future security improvement, not an acceptance gap, and was deliberately not added in this scope. |
+
 ## Limits
 
 - **Other devices are not erased.** A device that already downloaded ciphertext and key material keeps

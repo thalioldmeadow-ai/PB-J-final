@@ -211,8 +211,19 @@ const call = async (
 
 const authError = (status: number, body: any, fallback: string, code: string): SupabaseAuthError => {
   const message = upstreamMessage(body).toLowerCase();
-  if (status === 429) {
+  const errorCode =
+    typeof body?.error_code === "string" ? body.error_code.toLowerCase() : "";
+  if (status === 429 || errorCode === "over_email_send_rate_limit" || errorCode === "over_request_rate_limit") {
     return new SupabaseAuthError("Too many attempts. Try again later.", 429, "rate_limited");
+  }
+  // GoTrue rejects some syntactically plausible domains (for example the
+  // reserved .test TLD) before it creates a user or sends mail. That is an
+  // address problem, not an expired link, so report it as one.
+  if (
+    errorCode === "email_address_invalid" ||
+    (message.includes("email address") && message.includes("invalid"))
+  ) {
+    return new SupabaseAuthError("Enter a valid email address.", 400, "email_invalid");
   }
   if (message.includes("email not confirmed") || message.includes("email_not_confirmed")) {
     return new SupabaseAuthError(
@@ -250,7 +261,15 @@ const authError = (status: number, body: any, fallback: string, code: string): S
       "weak_password",
     );
   }
-  if (message.includes("expired") || message.includes("invalid") || status === 401 || status === 410) {
+  // Only token/link failures get the link wording. A generic 401 or a stray
+  // "invalid" from another endpoint must not be reported as an expired link.
+  const linkFailure =
+    errorCode === "otp_expired" ||
+    errorCode === "token_expired" ||
+    errorCode === "invalid_token" ||
+    status === 410 ||
+    ((status === 401 || status === 400) && /\b(link|token|otp|code)\b/.test(message));
+  if (linkFailure) {
     return new SupabaseAuthError(
       "That link is invalid or has expired. Request a new one.",
       401,

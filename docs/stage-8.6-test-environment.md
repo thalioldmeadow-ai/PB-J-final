@@ -1,8 +1,9 @@
 # Stage 8.6 disposable Supabase test environment
 
-**Status:** prepared; Phase 3 made a read-only connection to the disposable project on 17 Nov 2026 and
-was blocked before applying migration 13 because the project lacks the baseline schema and privilege
-migrations. No SQL write was made.
+**Status:** executed. Migrations 1–15 were applied to `PBJ-Stage86-Test` on 18 Nov 2026 through the
+guarded runner, all 15 scenarios ran on 18–19 Nov 2026, and the project was left with 0 auth users and
+0 public rows. Supabase authentication settings, SMTP, DNS and platform ACLs were never changed, and
+no production project was contacted.
 
 This stage uses a **separate disposable Supabase project**. The existing project that serves the
 production-connected app is out of bounds. The test project must be deleted or kept inert after the
@@ -450,12 +451,70 @@ Both fixtures were then deleted through the same route, leaving 0 auth users and
 - [ ] A rollback/export exists before applying or deleting anything.
 - [ ] The owner has approved applying the migration and the test plan.
 
+## Registration and platform-ACL findings (19 Nov 2026)
+
+Two items had been carried as unresolved blockers. Both were re-investigated read-only; neither is a
+Stage 8.6 acceptance criterion, and one was partly an application defect.
+
+### Normal registration
+
+The public auth settings endpoint (read-only, 200) reports `mailer_autoconfirm=false`,
+`disable_signup=false` and the `email` provider enabled. The app's `/api/auth/register` was called once
+with a fresh synthetic address and returned `401 link_invalid_or_expired`. A single raw GoTrue signup
+with the same body showed the true provider answer:
+
+```
+HTTP 400  {"code":400,"error_code":"email_address_invalid",
+           "msg":"Email address \"…@example.test\" is invalid"}
+```
+
+GoTrue rejects the reserved `.test` TLD before creating a user, and the app's generic error mapper
+folded any message containing "invalid" (or any 401) into the expired-link wording. That mapping is a
+real application defect: it told a user with an unusable address to request a new link. It is fixed
+in `server/supabaseAuth.ts` (`email_address_invalid` → `400 email_invalid`, and link wording is now
+limited to token/OTP/410 failures) and covered by `npm run auth:supabase:test` 123/123. A live re-check
+could not confirm the new wording because the provider was already returning 429.
+
+A second raw signup with `@example.com` (accepted by the validator) returned:
+
+```
+HTTP 429  {"code":429,"error_code":"over_email_send_rate_limit","msg":"email rate limit exceeded"}
+```
+
+So the disposable project has a mailer, but its default email quota is exhausted. The app maps that
+correctly to `429 rate_limited` (verified live and in tests). Completing a normal signup → verification
+→ sign-in journey needs an owner action: configure custom SMTP (3.4) and use a mailbox that can be
+read, or wait for the hourly quota and use a deliverable address. No hosted setting was changed, and
+no further provider emails were requested. Registration is an authentication-journey requirement
+(3.6, 8.7), not part of the 8.6 scenario list.
+
+### Platform default ACL
+
+Read-only catalog inspection of the disposable database (PostgreSQL 17.12, `BEGIN READ ONLY`):
+
+| Fact | Evidence |
+| --- | --- |
+| Public schema owner | `pg_database_owner` |
+| Public objects | 23 tables, 59 indexes, 34 functions — **all owned by `postgres`**; zero owned by `supabase_admin` |
+| `postgres` default ACL | functions EXECUTE: `postgres`, `service_role`; tables: `authenticated=r` only, no anon, no authenticated writes; sequences: no anon/authenticated |
+| `supabase_admin` default ACL | functions EXECUTE and table `arwdDxtm` and sequence `rwU` to `postgres`, `anon`, `authenticated`, `service_role` — **applies only to objects that role creates** |
+| Effective API exposure | no anon-executable public function; authenticated executes exactly `is_admin()`; no anon table privileges |
+| Can the migration role change it | no: `pg_has_role('postgres','supabase_admin','member')` is false |
+
+Because no public object is owned by `supabase_admin`, the default ACL currently applies to nothing
+reachable through PostgREST. It is a latent, platform-managed limitation, not an active exposure. The
+enforceable control is ownership: the RLS audit now fails if any public table, sequence or function is
+owned by a role other than `postgres` (“No public object is owned by a platform role”, PASS on the
+disposable project), so a future platform-created object is detected instead of silently inheriting
+the grant. The remaining BLOCKED row is informational. Changing the platform default would require
+Supabase support or a dashboard-managed platform role; it is not attempted here.
+
 ## Remaining blockers and limits
 
-- No disposable project credentials or project URL exist in this worktree; `.env.stage86-test` must be
-  filled by the owner/local operator.
-- No hosted migration, account creation, browser sync, two-device test, export or deletion has been
-  executed. This is preparation only.
+- The disposable project exists and has been exercised; `.env.stage86-test` is filled only on the
+  owner's machine and is gitignored. A fresh worktree has no credentials by design.
+- All 15 scenarios have been executed (18–19 Nov 2026), including two-account isolation, multi-device
+  sync, export and deletion. The items below are limits of the environment, not unexecuted tests.
 - `npm run stage86:migrate:plan` and `--apply` have been rehearsed only against a throwaway local
   cluster (`stage86:runner:test`); their hosted path (TLS session pooler, Supabase roles, `auth.uid()`)
   is unexercised until the plan step is run after approval.

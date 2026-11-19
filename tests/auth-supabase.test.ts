@@ -224,6 +224,21 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
     lastSignupRedirect = url.searchParams.get("redirect_to") || "";
     const email = String(body.email || "").toLowerCase();
     const password = String(body.password || "");
+    // Mirrors GoTrue's pre-send validation and its mailer quota.
+    if (email.endsWith("@invalid.test")) {
+      return json(400, {
+        code: 400,
+        error_code: "email_address_invalid",
+        msg: `Email address "${email}" is invalid`,
+      });
+    }
+    if (email.endsWith("@rate.test")) {
+      return json(429, {
+        code: 429,
+        error_code: "over_email_send_rate_limit",
+        msg: "email rate limit exceeded",
+      });
+    }
     if (usersByEmail.has(email)) return json(422, { msg: "User already registered" });
     if (password.length < 8) return json(422, { msg: "Password should be at least 8 characters" });
     const user = createUser(email, password, false);
@@ -553,6 +568,24 @@ try {
 
   response = await register("not-an-email");
   check("invalid email is rejected", response.status === 400 && response.body?.code === "bad_email", response.body);
+
+  response = await register("blocked@invalid.test");
+  check(
+    "a provider email-domain rejection is reported as an invalid address",
+    response.status === 400 && response.body?.code === "email_invalid",
+    response.body,
+  );
+
+  response = await register("throttled@rate.test");
+  check(
+    "a provider email rate limit stays a rate limit",
+    response.status === 429 && response.body?.code === "rate_limited",
+    response.body,
+  );
+  check(
+    "a rejected signup creates no user",
+    !usersByEmail.has("blocked@invalid.test") && !usersByEmail.has("throttled@rate.test"),
+  );
 
   response = await register("weak@example.test", "short");
   check("weak password is rejected", response.status === 400 && response.body?.code === "weak_password", response.body);

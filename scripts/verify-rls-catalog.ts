@@ -520,6 +520,35 @@ try {
       : tableDefaultLeaks.map((row) => `${row.grantee}=${row.privileges}`).join(", "),
   );
 
+  // The platform default ACL only matters for objects created by its owner. Prove
+  // that no public object is owned by another role, so the latent default cannot
+  // currently apply to anything the API can reach.
+  const foreignOwned = await query<{ kind: string; name: string; owner: string }>(`
+    select case c.relkind when 'r' then 'table' when 'p' then 'table'
+                when 'v' then 'view' when 'm' then 'view' when 'S' then 'sequence'
+                else 'relation' end as kind,
+           c.relname as name,
+           pg_get_userbyid(c.relowner) as owner
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'public' and pg_get_userbyid(c.relowner) <> 'postgres'
+    union all
+    select 'function', p.proname, pg_get_userbyid(p.proowner)
+    from pg_proc p
+    join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'public' and pg_get_userbyid(p.proowner) <> 'postgres'
+    order by 1, 2
+  `);
+  record(
+    "No public object is owned by a platform role",
+    foreignOwned.length === 0 ? "PASS" : "FAIL",
+    foreignOwned.length === 0
+      ? "every table, sequence and function in schema public is owned by postgres, so no object inherits another role's default ACL"
+      : `${foreignOwned
+          .map((row) => `${row.kind} ${row.name} owned by ${row.owner}`)
+          .join(", ")}. That object inherits the platform default ACL; move its DDL into a migration run as postgres or ask Supabase support to revoke the platform default.`,
+  );
+
   if (foreignDefaults.some((row) => row.objtype === "f" && apiRoles.includes(row.grantee))) {
     record(
       "Platform-owned default ACLs are outside the migration role's control",
@@ -527,7 +556,11 @@ try {
       `another role owns public default ACLs that still grant function EXECUTE: ${foreignDefaults
         .filter((row) => row.objtype === "f" && apiRoles.includes(row.grantee))
         .map((row) => `${row.owner}:${row.grantee}`)
-        .join(", ")}. Objects created by that role inherit the grant; keep public DDL in migrations.`,
+        .join(", ")}. ${
+        foreignOwned.length === 0
+          ? "Latent only: no public object is owned by that role, so nothing inherits it today."
+          : "Objects owned by that role already inherit it; see the ownership check above."
+      } Keep public DDL in migrations.`,
     );
   }
 
