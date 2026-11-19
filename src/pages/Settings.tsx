@@ -8,6 +8,7 @@ import { Link } from 'react-router-dom';
 import { storage } from '../lib/storage';
 import { fetchAiStatus } from '../lib/ai';
 import SubscriptionPanel from '../components/SubscriptionPanel';
+import { ServerAuthError } from '../lib/serverAuth';
 import SyncSettings from '../components/SyncSettings';
 import {
   MEMORY_KINDS,
@@ -140,7 +141,11 @@ const Settings: React.FC = () => {
     try {
       await deleteAccountForever();
     } catch (error) {
-      setDataError(error instanceof Error ? error.message : 'The account could not be deleted.');
+      setDataError(
+        error instanceof ServerAuthError
+          ? error.message
+          : 'The server did not confirm the deletion, so nothing on this device was removed. Sign in again and retry.',
+      );
       setDataBusy(null);
     }
   };
@@ -862,8 +867,9 @@ const Settings: React.FC = () => {
               <div className="rounded-xl border border-rose-200 bg-rose-50/60 p-3 space-y-2">
                 <p className="text-[10px] leading-relaxed text-rose-700">
                   This permanently deletes your account, profile, wallet, credit history, usage
-                  records and the encrypted entries stored for it. It cannot be undone. Administrator
-                  accounts cannot be deleted here.
+                  records and the encrypted entries stored for it. The encrypted copy on this
+                  device is removed too, and changes another device has not synced yet cannot be
+                  recovered. It cannot be undone. Administrator accounts cannot be deleted here.
                 </p>
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-rose-700" htmlFor="delete-confirm">
                   Type DELETE to confirm

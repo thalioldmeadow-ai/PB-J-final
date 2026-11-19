@@ -4,6 +4,7 @@ import { motion } from 'motion/react';
 import { Lock, Mail, User, CheckCircle2, ArrowRight, Shield, RefreshCw, Smartphone, ShieldCheck } from './icons';
 import { useAuth } from './AuthProvider';
 import { ServerAuthError, serverForgotPassword, serverResendVerification } from '../lib/serverAuth';
+import { ACCOUNT_DELETED_NOTICE_KEY } from '../lib/account';
 import { cn } from '../lib/utils';
 
 interface OnboardingProps {
@@ -30,7 +31,18 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   const [isSignUp, setIsSignUp] = useState(!hasAccounts);
   const [loading, setLoading] = useState(false);
   const [errorText, setErrorText] = useState('');
-  const [notice, setNotice] = useState('');
+  // The deletion confirmation is handed over by the signed-out account and
+  // shown once, so the user learns the outcome instead of just losing access.
+  const [notice, setNotice] = useState(() => {
+    try {
+      const stored = sessionStorage.getItem(ACCOUNT_DELETED_NOTICE_KEY);
+      if (!stored) return '';
+      sessionStorage.removeItem(ACCOUNT_DELETED_NOTICE_KEY);
+      return stored;
+    } catch {
+      return '';
+    }
+  });
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState(() => {
@@ -218,6 +230,10 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                   </p>
                 </div>
 
+                {notice && (
+                  <p className="text-[10px] font-bold leading-relaxed text-emerald-700 px-2">{notice}</p>
+                )}
+
                 <div className="pt-4 space-y-3">
                   <button
                     onClick={() => openAuth(true)}
@@ -257,6 +273,10 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                     {isSignUp ? 'Create your account' : 'Unlock your space'}
                   </h4>
                 </div>
+
+                {notice && (
+                  <p className="text-[10px] font-bold leading-relaxed text-emerald-700 px-2 text-center">{notice}</p>
+                )}
 
                 <form onSubmit={handleSubmit} className="space-y-3">
                   {isSignUp && (

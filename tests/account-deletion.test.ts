@@ -129,8 +129,12 @@ const REFERENCES: Array<{ table: string; column: string }> = [
   { table: "ai_usage_events", column: "user_id" },
   { table: "ai_usage_daily", column: "user_id" },
   { table: "ai_spend_reservations", column: "user_id" },
+  { table: "ai_spend_rejections", column: "user_id" },
   { table: "ai_settings", column: "updated_by" },
   { table: "vault_records", column: "user_id" },
+  { table: "vault_devices", column: "user_id" },
+  { table: "vault_key_wraps", column: "user_id" },
+  { table: "vault_sync_operations", column: "user_id" },
   { table: "legacy_credit_imports", column: "user_id" },
   { table: "admin_audit_log", column: "admin_user_id" },
   { table: "admin_audit_log", column: "target_user_id" },
@@ -168,7 +172,7 @@ try {
   for (const migration of migrations) {
     await exec(fs.readFileSync(path.join(migrationDir, migration), "utf8"));
   }
-  check("all migration files apply", migrations.length === 14, migrations);
+  check("all migration files apply", migrations.length === 15, migrations);
 
   await asRoot();
   const triggerPresent = await one<{ name: string | null }>(`
@@ -233,6 +237,142 @@ try {
   const auditCountBefore = await one<{ count: string }>("select count(*)::text as count from public.admin_audit_log");
   check("fixtures wrote two audit rows", auditCountBefore.count === "2", auditCountBefore);
 
+  // Every encrypted-sync table gets a row for the target account, including a
+  // device that was already revoked, so the cascade has to clear all of them.
+  await asRoot();
+  await rows(
+    `insert into public.vault_records (user_id, collection, record_id, ciphertext)
+     values ($1, 'journal', 'entry-1', 'synthetic-ciphertext')`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.vault_key_wraps (user_id, method, key_version, wrapped)
+     values ($1, 'recovery', 1, '{"v":1,"alg":"A256GCM","ct":"synthetic"}'::jsonb)`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.vault_devices (user_id, device_id, label, key_version, revoked_at)
+     values ($1, 'syntheticdevice01', 'Synthetic device', 1, now())`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.vault_sync_operations (user_id, operation_id, collection, record_id, revision)
+     values ($1, 'synthetic-op-1', 'journal', 'entry-1', 1)`,
+    [targetId],
+  );
+  const vaultBefore = await one<any>(
+    `select
+       (select count(*) from public.vault_records where user_id = $1)::text as records,
+       (select count(*) from public.vault_key_wraps where user_id = $1)::text as wraps,
+       (select count(*) from public.vault_devices where user_id = $1)::text as devices,
+       (select count(*) from public.vault_sync_operations where user_id = $1)::text as operations`,
+    [targetId],
+  );
+  check(
+    "the target has encrypted rows, a wrap, a revoked device and a ledger entry",
+    vaultBefore.records === "1" && vaultBefore.wraps === "1"
+      && vaultBefore.devices === "1" && vaultBefore.operations === "1",
+    vaultBefore,
+  );
+
+  // One row in every other user-owned table, so each cascade is proven against
+  // a real row rather than an empty table.
+  await asRoot();
+  // The profile trigger already created a wallet and a subscription, so these
+  // are made identifiable rather than inserted twice.
+  await rows("update public.wallets set balance = 10, allocated = 10 where user_id = $1", [targetId]);
+  await rows(
+    "update public.subscriptions set revenuecat_customer_id = 'synthetic-customer-1' where user_id = $1",
+    [targetId],
+  );
+  await rows(
+    `insert into public.credit_requests (user_id, request_id, action, credits, status, plan)
+     values ($1, 'synthetic_req_0001', 'simple_message', 1, 'pending', 'free')`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.credit_transactions
+       (user_id, request_id, kind, credits_delta, balance_after, idempotency_key)
+     values ($1, 'synthetic_req_0001', 'reserve', -1, 9, 'synthetic-key-1')`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.billing_customer_aliases (alias, user_id, source)
+     values ('synthetic-alias-1', $1, 'revenuecat')`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.revenuecat_events (event_id, type, matched_user_id, matched)
+     values ('synthetic-event-1', 'INITIAL_PURCHASE', $1, true)`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.ai_usage_events
+       (user_id, request_id, provider, model, action, plan)
+     values ($1, 'synthetic_use_0001', 'synthetic', 'synthetic-model', 'simple_message', 'free')`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.ai_usage_daily (day, user_id, provider, model, action, plan)
+     values (current_date, $1, 'synthetic', 'synthetic-model', 'simple_message', 'free')`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.ai_spend_reservations (user_id, request_id, day_key, month_key)
+     values ($1, 'synthetic_spend_0001', to_char(now(), 'YYYY-MM-DD'), to_char(now(), 'YYYY-MM'))`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.ai_spend_rejections (user_id, request_id, reason, day_key, month_key)
+     values ($1, 'synthetic_reject_0001', 'synthetic', to_char(now(), 'YYYY-MM-DD'), to_char(now(), 'YYYY-MM'))`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.legacy_credit_imports
+       (source_key, user_id, source_balance, imported_balance, source_allocated, source_plan, source_checksum)
+     values ('0123456789abcdef', $1, 10, 10, 10, 'free', 'synthetic-checksum-0123456789')`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.ai_settings (id, updated_by) values (1, $1)
+     on conflict (id) do update set updated_by = excluded.updated_by`,
+    [targetId],
+  );
+  // Counters are keyed by the id as text, with no foreign key: a pure cascade
+  // leaves them, which is why the app server erases them explicitly.
+  await rows(
+    `insert into public.ai_spend_counters (period_type, period_key, scope, scope_id)
+     values ('day', to_char(now(), 'YYYY-MM-DD'), 'user', $1::text)`,
+    [targetId],
+  );
+  await rows(
+    `insert into public.ai_safety_daily (day, scope, scope_id)
+     values (current_date, 'user', $1::text)`,
+    [targetId],
+  );
+
+  const userTables = await one<Record<string, string>>(
+    `select
+       (select count(*) from public.wallets where user_id = $1)::text as wallets,
+       (select count(*) from public.credit_requests where user_id = $1)::text as credit_requests,
+       (select count(*) from public.credit_transactions where user_id = $1)::text as credit_transactions,
+       (select count(*) from public.subscriptions where user_id = $1)::text as subscriptions,
+       (select count(*) from public.billing_customer_aliases where user_id = $1)::text as billing_aliases,
+       (select count(*) from public.revenuecat_events where matched_user_id = $1)::text as revenuecat_events,
+       (select count(*) from public.ai_usage_events where user_id = $1)::text as ai_usage_events,
+       (select count(*) from public.ai_usage_daily where user_id = $1)::text as ai_usage_daily,
+       (select count(*) from public.ai_spend_reservations where user_id = $1)::text as spend_reservations,
+       (select count(*) from public.ai_spend_rejections where user_id = $1)::text as spend_rejections,
+       (select count(*) from public.legacy_credit_imports where user_id = $1)::text as legacy_imports,
+       (select count(*) from public.ai_settings where updated_by = $1)::text as ai_settings`,
+    [targetId],
+  );
+  check(
+    "every user-owned table has a row for the target",
+    Object.values(userTables).every((count) => count === "1"),
+    userTables,
+  );
+
   // -------- deletion the way GoTrue's admin.deleteUser() does it: cascade
 
   await asRoot();
@@ -261,6 +401,85 @@ try {
 
   const residuals = [...(await residualsFor(adminId)), ...(await residualsFor(targetId))];
   check("no table keeps a reference to either deleted account", residuals.length === 0, residuals);
+
+  const syncRowsLeft = await one<any>(
+    `select
+       (select count(*) from public.vault_records where user_id = $1)::text as records,
+       (select count(*) from public.vault_key_wraps where user_id = $1)::text as wraps,
+       (select count(*) from public.vault_devices where user_id = $1)::text as devices,
+       (select count(*) from public.vault_sync_operations where user_id = $1)::text as operations`,
+    [targetId],
+  );
+  check(
+    "vault records, keys, revoked devices and the sync ledger are erased",
+    syncRowsLeft.records === "0" && syncRowsLeft.wraps === "0"
+      && syncRowsLeft.devices === "0" && syncRowsLeft.operations === "0",
+    syncRowsLeft,
+  );
+
+  const userRowsLeft = await one<Record<string, string>>(
+    `select
+       (select count(*) from public.wallets where user_id = $1)::text as wallets,
+       (select count(*) from public.credit_requests where user_id = $1)::text as credit_requests,
+       (select count(*) from public.credit_transactions where user_id = $1)::text as credit_transactions,
+       (select count(*) from public.subscriptions where user_id = $1)::text as subscriptions,
+       (select count(*) from public.billing_customer_aliases where user_id = $1)::text as billing_aliases,
+       (select count(*) from public.ai_usage_events where user_id = $1)::text as ai_usage_events,
+       (select count(*) from public.ai_usage_daily where user_id = $1)::text as ai_usage_daily,
+       (select count(*) from public.ai_spend_reservations where user_id = $1)::text as spend_reservations,
+       (select count(*) from public.ai_spend_rejections where user_id = $1)::text as spend_rejections,
+       (select count(*) from public.legacy_credit_imports where user_id = $1)::text as legacy_imports`,
+    [targetId],
+  );
+  check(
+    "wallets, credits, subscriptions, billing aliases, usage and imports are erased",
+    Object.values(userRowsLeft).every((count) => count === "0"),
+    userRowsLeft,
+  );
+
+  const retained = await one<any>(
+    `select
+       (select matched_user_id from public.revenuecat_events where event_id = 'synthetic-event-1') as matched_user_id,
+       (select matched from public.revenuecat_events where event_id = 'synthetic-event-1') as matched,
+       (select count(*) from public.ai_settings)::text as settings_rows,
+       (select updated_by from public.ai_settings limit 1) as updated_by`,
+  );
+  check(
+    "payment-provider history is kept but its account reference is nulled",
+    retained.matched_user_id === null && retained.matched === true,
+    retained,
+  );
+  check(
+    "the global settings row is kept and its editor reference is nulled",
+    retained.settings_rows === "1" && retained.updated_by === null,
+    retained,
+  );
+
+  const countersLeft = await one<Record<string, string>>(
+    `select
+       (select count(*) from public.ai_spend_counters where scope = 'user' and scope_id = $1::text)::text as spend,
+       (select count(*) from public.ai_safety_daily where scope = 'user' and scope_id = $1::text)::text as safety`,
+    [targetId],
+  );
+  check(
+    "a pure cascade leaves the user-keyed counters, which the server erases explicitly",
+    countersLeft.spend === "1" && countersLeft.safety === "1",
+    countersLeft,
+  );
+  await asRoot();
+  await rows("delete from public.ai_spend_counters where scope = 'user' and scope_id = $1::text", [targetId]);
+  await rows("delete from public.ai_safety_daily where scope = 'user' and scope_id = $1::text", [targetId]);
+  const countersAfter = await one<Record<string, string>>(
+    `select
+       (select count(*) from public.ai_spend_counters where scope_id = $1::text)::text as spend,
+       (select count(*) from public.ai_safety_daily where scope_id = $1::text)::text as safety`,
+    [targetId],
+  );
+  check(
+    "the explicit counter cleanup removes the account identifier",
+    countersAfter.spend === "0" && countersAfter.safety === "0",
+    countersAfter,
+  );
 
   // ------------------------------------------------ audit preservation
 
@@ -384,6 +603,58 @@ try {
     "audit history grew only by the tombstones",
     Number(finalCount.count) === 4,
     finalCount,
+  );
+
+  // ------------------------------- an interrupted cascade is not partial
+
+  const atomicId = await createUser("delete-atomic");
+  await asRoot();
+  await exec(`
+    create or replace function public.simulate_cleanup_failure()
+    returns trigger language plpgsql as $$
+    begin
+      raise exception 'simulated cleanup failure';
+    end;
+    $$;
+    create trigger profiles_simulated_failure
+      before delete on public.profiles
+      for each row execute function public.simulate_cleanup_failure();
+  `);
+  let interrupted = "";
+  try {
+    await rows("delete from auth.users where id = $1", [atomicId]);
+  } catch (error) {
+    interrupted = String((error as Error).message || error);
+  }
+  const authSurvivor = await one<{ count: string }>(
+    "select count(*)::text as count from auth.users where id = $1",
+    [atomicId],
+  );
+  const profileSurvivor = await one<{ count: string }>(
+    "select count(*)::text as count from public.profiles where id = $1",
+    [atomicId],
+  );
+  check("a failing cleanup aborts the whole deletion", /simulated cleanup failure/.test(interrupted), interrupted);
+  check(
+    "an interrupted deletion leaves the identity and its rows together",
+    authSurvivor.count === "1" && profileSurvivor.count === "1",
+    { authSurvivor: authSurvivor.count, profileSurvivor: profileSurvivor.count },
+  );
+
+  await asRoot();
+  await exec(`
+    drop trigger if exists profiles_simulated_failure on public.profiles;
+    drop function if exists public.simulate_cleanup_failure();
+  `);
+  const retried = await rows("delete from auth.users where id = $1 returning id", [atomicId]);
+  const atomicLeft = await one<{ count: string }>(
+    "select count(*)::text as count from public.profiles where id = $1",
+    [atomicId],
+  );
+  check(
+    "the deletion can be retried once the failure is gone",
+    retried.length === 1 && atomicLeft.count === "0",
+    { retried: retried.length, profiles: atomicLeft.count },
   );
 
   console.log(`\n${pass} passed, ${fail} failed`);

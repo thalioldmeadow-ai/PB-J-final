@@ -100,7 +100,7 @@ try {
   for (const migration of migrations) {
     await exec(fs.readFileSync(path.join(migrationDir, migration), "utf8"));
   }
-  check("all migration files apply", migrations.length === 14, migrations);
+  check("all migration files apply", migrations.length === 15, migrations);
 
   const userA = await createUser("Alice");
   const userB = await createUser("Bob");

@@ -1087,11 +1087,86 @@ export const supabaseAccountIsAdministrator = async (userId: string): Promise<bo
   return rows.length > 0;
 };
 
+/** Reads the profile row back so a 2xx from GoTrue is never the whole proof. */
+const profileRowRemains = async (userId: string): Promise<boolean | null> => {
+  try {
+    const rows = await select(
+      `/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}&select=id`,
+    );
+    return rows.length > 0;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Removes a profile row GoTrue left behind, so a retry can finish the job. The
+ * profile delete cascades to the owner's wallets, subscriptions, credits,
+ * usage, vault rows and the audit-log redaction trigger.
+ */
+const deleteResidualProfile = async (userId: string): Promise<void> => {
+  try {
+    await serviceRequest(`/rest/v1/profiles?id=eq.${encodeURIComponent(userId)}`, {
+      method: "DELETE",
+      headers: { Prefer: "return=minimal" },
+    });
+  } catch {
+    // The verification below reports whether the row is still there.
+  }
+};
+
+/**
+ * Spend and safety counters are keyed by `scope_id = user_id::text` with no
+ * foreign key, so deleting the account does not cascade to them. They carry the
+ * account identifier and its usage totals, so they are erased explicitly.
+ */
+const COUNTER_TABLES = ["ai_spend_counters", "ai_safety_daily"] as const;
+
+const deleteUserScopedCounters = async (userId: string): Promise<void> => {
+  const id = encodeURIComponent(userId);
+  for (const table of COUNTER_TABLES) {
+    try {
+      await serviceRequest(`/rest/v1/${table}?scope=eq.user&scope_id=eq.${id}`, {
+        method: "DELETE",
+        headers: { Prefer: "return=minimal" },
+      });
+    } catch {
+      // The read-back below decides whether the deletion is complete.
+    }
+  }
+};
+
+const userScopedCountersRemain = async (userId: string): Promise<boolean | null> => {
+  const id = encodeURIComponent(userId);
+  try {
+    for (const table of COUNTER_TABLES) {
+      const rows = await select(
+        `/rest/v1/${table}?scope=eq.user&scope_id=eq.${id}&select=scope_id`,
+      );
+      if (rows.length > 0) return true;
+    }
+    return false;
+  } catch {
+    return null;
+  }
+};
+
+export interface AccountDeletionOutcome {
+  /** True only when the stored rows were read back and found gone. */
+  verified: boolean;
+}
+
 /**
  * Deletes the Supabase identity. Profile, wallet, subscription, credit and
  * usage rows cascade, and the audit-log trigger redacts its references.
+ *
+ * A 404 means the identity is already gone, which is success for a retry. After
+ * GoTrue answers, the stored rows are read back: a deletion that leaves data
+ * behind raises `account_deletion_incomplete` instead of reporting success.
  */
-export const deleteSupabaseAccount = async (userId: string): Promise<void> => {
+export const deleteSupabaseAccount = async (
+  userId: string,
+): Promise<AccountDeletionOutcome> => {
   if (!isUuid(userId)) {
     throw new SupabaseAuthError("Account not found.", 404, "account_not_found");
   }
@@ -1105,14 +1180,35 @@ export const deleteSupabaseAccount = async (userId: string): Promise<void> => {
   const response = await serviceRequest(`/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
     method: "DELETE",
   });
-  if (response.status === 404) return;
-  if (response.status < 200 || response.status >= 300) {
+  if (response.status !== 404 && (response.status < 200 || response.status >= 300)) {
     throw new SupabaseAuthError(
       "Your account could not be deleted right now. Try again shortly.",
       503,
       "account_deletion_failed",
     );
   }
+
+  let remains = await profileRowRemains(userId);
+  if (remains === true) {
+    await deleteResidualProfile(userId);
+    remains = await profileRowRemains(userId);
+  }
+
+  await deleteUserScopedCounters(userId);
+  let counters = await userScopedCountersRemain(userId);
+  if (counters === true) {
+    await deleteUserScopedCounters(userId);
+    counters = await userScopedCountersRemain(userId);
+  }
+
+  if (remains === true || counters === true) {
+    throw new SupabaseAuthError(
+      "Your sign-in was deleted, but some stored account data is still present. Contact support so it can be removed.",
+      503,
+      "account_deletion_incomplete",
+    );
+  }
+  return { verified: remains === false && counters === false };
 };
 
 /** Sets a new password with the service role, after the caller proved the old one. */

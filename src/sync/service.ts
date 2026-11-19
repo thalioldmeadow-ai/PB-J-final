@@ -446,6 +446,12 @@ export class PersonalSyncService {
     if (this.lifecycle === "ready" || this.lifecycle === "syncing") this.setStatus("locked");
   }
 
+  /**
+   * Erase this account's encrypted cache and in-memory material after the
+   * server account is deleted. The cached ciphertext, its pending queue and the
+   * wrapped key material are useless without the account, but they are still
+   * the user's data and must not be left behind on a shared device.
+   */
   async clearForDeletion(): Promise<void> {
     const userId = this.userId;
     this.lock();
@@ -453,6 +459,10 @@ export class PersonalSyncService {
       if (userId) await clearEncryptedSyncCache(userId);
     } finally {
       this.userId = null;
+      this.engine = null;
+      this.store = new MemorySyncStore();
+      this.wraps = [];
+      this.keyVersion = 1;
       this.setStatus("unavailable");
     }
   }
@@ -501,13 +511,16 @@ export class PersonalSyncService {
   }
 
   async syncNow(): Promise<SyncStatus> {
-    if (!this.engine || !this.dataKey) throw new Error("Unlock encrypted sync first.");
+    const engine = this.engine;
+    if (!engine || !this.dataKey) throw new Error("Unlock encrypted sync first.");
     if (this.syncPromise) return this.syncPromise;
     this.setStatus("syncing");
     this.syncPromise = (async () => {
       try {
-        const status = await this.engine!.sync();
+        const status = await engine.sync();
         await this.applyRemoteToLocal();
+        // The account may have been deleted while this request was in flight.
+        if (!this.userId) return status;
         this.setStatus(
           status === "conflict"
             ? "conflict"

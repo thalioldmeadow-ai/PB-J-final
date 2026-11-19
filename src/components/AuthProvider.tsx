@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import {
+  ACCOUNT_DELETED_NOTICE_KEY,
   LocalAccount,
   PublicUser,
   Unlocked,
@@ -321,16 +322,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const deleteAccountForever = useCallback(async () => {
     if (!user) throw new ServerAuthError('Sign in to delete your account.', 'auth_required', 401);
     // Delete on the server first. If that fails (for example an administrator
-    // account or an outage), the local vault is not touched.
-    const message = await serverDeleteAccount();
-    deleteLocalAccount(user.vaultId);
+    // account, an outage or a lost connection), nothing on this device is
+    // touched, so the journal can still be opened and the deletion retried.
+    const result = await serverDeleteAccount();
+
+    // From here the server identity is gone. Every local step is best-effort:
+    // a browser that refuses one of them must not leave a signed-in screen for
+    // an account that no longer exists.
+    let localProblem = '';
+    try {
+      deleteLocalAccount(user.vaultId, user.uid);
+    } catch {
+      localProblem =
+        'This device could not remove its encrypted journal; clear this site’s data in your browser settings.';
+    }
     storage.lock();
-    await personalSync.clearForDeletion();
+    try {
+      await personalSync.clearForDeletion();
+    } catch {
+      localProblem =
+        'This device could not remove its encrypted sync cache; clear this site’s data in your browser settings.';
+    }
     clearSession();
     setUser(null);
-    setHasAccounts(false);
+    // Another account may still live in this browser: it must stay reachable.
+    setHasAccounts(listAccounts().length > 0);
     setPendingVault(null);
-    return message;
+    const summary = [result.message, localProblem].filter(Boolean).join(' ');
+    try {
+      sessionStorage.setItem(ACCOUNT_DELETED_NOTICE_KEY, summary);
+    } catch {
+      // The sign-out already happened; the notice is only reassurance.
+    }
+    return summary;
   }, [user]);
 
   return (

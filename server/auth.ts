@@ -893,15 +893,43 @@ router.delete("/account", requireAuth, async (req: Request, res: Response) => {
         code: "confirmation_required",
       });
     }
-    if (supabaseAuthConfigured()) {
-      await deleteSupabaseAccount(user.id);
-      await revokeAllSupabaseSessions(user.id, supabaseSessionAccessToken(req));
-      clearSupabaseCookies(res);
-    } else {
+    if (!supabaseAuthConfigured()) {
       deleteAccountRecord(user.id);
       res.setHeader("Set-Cookie", clearSessionCookie());
+      return res.json({
+        ok: true,
+        verified: true,
+        message: "Your account and its server-side data were deleted.",
+      });
     }
-    return res.json({ ok: true, message: "Your account and its server-side data were deleted." });
+
+    // The target is always `user.id` from the verified session. A `userId` in
+    // the body is ignored, so a request cannot name another account.
+    let verified = false;
+    let incomplete: SupabaseAuthError | null = null;
+    try {
+      const outcome = await deleteSupabaseAccount(user.id);
+      verified = outcome.verified;
+    } catch (error) {
+      if (!(error instanceof SupabaseAuthError) || error.code !== "account_deletion_incomplete") {
+        throw error;
+      }
+      // The identity is gone but stored rows were not; still retire every
+      // session below so a half-deleted account cannot stay signed in.
+      incomplete = error;
+    }
+    await revokeAllSupabaseSessions(user.id, supabaseSessionAccessToken(req));
+    clearSupabaseCookies(res);
+    if (incomplete) {
+      return res.status(503).json({ error: incomplete.message, code: incomplete.code });
+    }
+    return res.json({
+      ok: true,
+      verified,
+      message: verified
+        ? "Your account and its server-side data were deleted."
+        : "Your account was deleted, but this server could not confirm that every stored record was removed.",
+    });
   } catch (error) {
     return fail(res, error);
   }

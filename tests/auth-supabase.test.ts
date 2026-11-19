@@ -98,6 +98,11 @@ interface MockVaultDevice {
 }
 
 const vaultDevices = new Map<string, Map<string, MockVaultDevice>>();
+/** Synthetic storage failures used by the account-deletion tests. */
+const deletionFailures = new Set<string>();
+const stubbornProfiles = new Set<string>();
+/** User-scoped spend/safety counters keyed "<table>:<user id>". */
+const spendCounters = new Map<string, any[]>();
 const deviceRows = (userId: string) => {
   if (!vaultDevices.has(userId)) vaultDevices.set(userId, new Map());
   return vaultDevices.get(userId)!;
@@ -301,13 +306,46 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
     const id = decodeURIComponent(url.pathname.split("/").pop() || "");
     const user = users.get(id);
     if (!user) return json(404, { msg: "User not found" });
+    if (deletionFailures.has(id)) return json(500, { msg: "Database error deleting user" });
     users.delete(id);
     usersByEmail.delete(user.email);
     profiles.delete(id);
     wallets.delete(id);
     subscriptions.delete(id);
     adminUsers.delete(id);
+    vaultRows.delete(id);
+    vaultDevices.delete(id);
+    if (stubbornProfiles.has(id)) {
+      // A cascade that failed to finish: the sign-in is gone, the profile is not.
+      profiles.set(id, {
+        id,
+        display_name: "Stubborn",
+        age_band: null,
+        settings: {},
+        created_at: nowIso(),
+        updated_at: nowIso(),
+      });
+    }
     return json(200, {});
+  }
+
+  if (url.pathname === "/rest/v1/ai_spend_counters" || url.pathname === "/rest/v1/ai_safety_daily") {
+    const scopeId = (url.searchParams.get("scope_id") || "").replace(/^eq\./, "");
+    const key = `${url.pathname}:${scopeId}`;
+    if (method === "DELETE") {
+      spendCounters.delete(key);
+      return noContent(204);
+    }
+    return json(200, spendCounters.get(key) || []);
+  }
+
+  if (url.pathname === "/rest/v1/profiles" && method === "DELETE") {
+    const id = (url.searchParams.get("id") || "").replace(/^eq\./, "");
+    if (stubbornProfiles.has(id)) return json(500, { message: "could not delete profile" });
+    profiles.delete(id);
+    wallets.delete(id);
+    subscriptions.delete(id);
+    return noContent(204);
   }
 
   if (url.pathname === "/rest/v1/rpc/create_profile_and_wallet") {
@@ -890,6 +928,95 @@ try {
   const deletionCookie = deletionLogin.cookie;
   check("the account can sign in again after revocation", deletionLogin.status === 200 && Boolean(deletionCookie));
 
+  // The account to delete has an enrolled device, so the deletion has to leave
+  // nothing that could pull or re-enrol afterwards.
+  const lifeDevice = "synthdelete0001";
+  response = await syncCall("/api/sync/keyring", deletionCookie, lifeDevice, {
+    method: "POST",
+    body: keyringBody(lifeDevice),
+  });
+  check("the account to delete has an enrolled device", response.status === 200, response.body);
+
+  // --- deletion authorisation and failure handling -------------------------
+  const guardUser = createUser("delete-guard@example.test", "guard password", true);
+  const victimUser = createUser("delete-victim@example.test", "victim password", true);
+  const guardCookie = (await login("delete-guard@example.test", "guard password")).cookie;
+  check("the deletion fixtures exist", Boolean(guardCookie) && users.has(guardUser.id) && users.has(victimUser.id));
+
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(),
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  check("a signed-out deletion is rejected", response.status === 401
+    && users.has(guardUser.id) && users.has(victimUser.id), response.body);
+
+  response = await call("/api/auth/me", { headers: { Cookie: guardCookie } });
+  check("merely loading the account deletes nothing", response.status === 200
+    && users.has(guardUser.id) && profiles.has(guardUser.id), response.body);
+
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(guardCookie),
+    body: JSON.stringify({
+      confirm: "DELETE",
+      userId: victimUser.id,
+      id: victimUser.id,
+      user_id: victimUser.id,
+    }),
+  });
+  check("deletion targets the session account, not a body-supplied id", response.status === 200
+    && !users.has(guardUser.id)
+    && users.has(victimUser.id)
+    && profiles.has(victimUser.id), response.body);
+  response = await call("/api/auth/me", { headers: { Cookie: guardCookie } });
+  check("the deleted caller's session is rejected", response.status === 401, response.status);
+
+  const failureCookie = (await login("delete-victim@example.test", "victim password")).cookie;
+  spendCounters.set("/rest/v1/ai_spend_counters:" + victimUser.id, [
+    { scope: "user", scope_id: victimUser.id, actual_aud: "0.5" },
+  ]);
+  deletionFailures.add(victimUser.id);
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(failureCookie),
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  check("a storage failure is reported, not hidden", response.status === 503
+    && response.body?.code === "account_deletion_failed", response.body);
+  check("a failed deletion leaves the account intact",
+    users.has(victimUser.id) && profiles.has(victimUser.id) && wallets.has(victimUser.id));
+  response = await call("/api/auth/me", { headers: { Cookie: failureCookie } });
+  check("the session survives a failed deletion so it can be retried", response.status === 200, response.status);
+  deletionFailures.delete(victimUser.id);
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(failureCookie),
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  check("the retry deletes the account and reports it verified", response.status === 200
+    && response.body?.ok === true && response.body?.verified === true, response.body);
+  check("no rows survive the retried deletion",
+    !users.has(victimUser.id) && !profiles.has(victimUser.id) && !wallets.has(victimUser.id));
+  check("user-scoped spend counters keyed by the account id are erased",
+    !spendCounters.has(`/rest/v1/ai_spend_counters:${victimUser.id}`), [...spendCounters.keys()]);
+
+  const residualUser = createUser("delete-residual@example.test", "residual password", true);
+  const residualCookie = (await login("delete-residual@example.test", "residual password")).cookie;
+  stubbornProfiles.add(residualUser.id);
+  response = await call("/api/auth/account", {
+    method: "DELETE",
+    headers: jsonHeaders(residualCookie),
+    body: JSON.stringify({ confirm: "DELETE" }),
+  });
+  check("data left behind is reported as incomplete, never as success", response.status === 503
+    && response.body?.code === "account_deletion_incomplete", response.body);
+  check("the incomplete deletion still removed the sign-in", !users.has(residualUser.id), users.size);
+  response = await call("/api/auth/me", { headers: { Cookie: residualCookie } });
+  check("an incompletely deleted account cannot stay signed in", response.status === 401, response.status);
+  stubbornProfiles.delete(residualUser.id);
+  profiles.delete(residualUser.id);
+
   response = await call("/api/auth/account", {
     method: "DELETE",
     headers: jsonHeaders(deletionCookie),
@@ -913,7 +1040,7 @@ try {
     body: JSON.stringify({ confirm: "DELETE" }),
   });
   check("confirmed deletion removes the account", response.status === 200
-    && response.body?.ok === true, response.body);
+    && response.body?.ok === true && response.body?.verified === true, response.body);
   check("deletion removed the user and its rows",
     !users.has(lifeUser.id)
     && !usersByEmail.has("lifecycle@example.test")
@@ -925,6 +1052,14 @@ try {
   response = await call("/api/auth/me", { headers: { Cookie: deletionCookie } });
   check("a deleted account's session is rejected", response.status === 401, response.status);
   check("the rejection also clears the dead cookie", /serene_session=;/i.test(response.setCookie), response.setCookie);
+
+  response = await syncCall("/api/sync/pull", deletionCookie, lifeDevice);
+  check("a deleted account cannot pull its encrypted records", response.status === 401, response.status);
+  check("the deleted account's device rows are gone", !vaultDevices.has(lifeUser.id));
+
+  const { deleteSupabaseAccount } = await import("../server/supabaseAuth");
+  const repeat = await deleteSupabaseAccount(lifeUser.id);
+  check("re-deleting an already deleted account is verified, not an error", repeat.verified === true, repeat);
 
   // --- signed-in password change ------------------------------------------
   const passwordUser = createUser("password@example.test", "original password", true);

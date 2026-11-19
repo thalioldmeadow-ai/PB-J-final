@@ -10,6 +10,8 @@
 
 const ACCOUNTS_KEY = 'serene.accounts.v1';
 const SESSION_KEY = 'serene.session.v1';
+/** One-time confirmation shown on the sign-in screen after an account is deleted. */
+export const ACCOUNT_DELETED_NOTICE_KEY = 'serene.account.deleted.notice';
 const CHECK_TEXT = 'serene-vault-check';
 /**
  * OWASP's current floor for PBKDF2-HMAC-SHA256 is 600,000 iterations. Accounts
@@ -248,9 +250,16 @@ export const renameAccount = (id: string, name: string): LocalAccount | null => 
   return updated;
 };
 
-/** Forget an account and delete its encrypted vault from this phone. */
-export const deleteAccount = (id: string): void => {
-  writeAccounts(listAccounts().filter((account) => account.id !== id));
+/**
+ * Forget an account and delete its encrypted vault from this phone.
+ *
+ * `identity` is the server account id: the welcome-flow marker was written
+ * under that id, so removing only the local vault id would leave it behind.
+ * A pending sign-up email is cleared only when it belongs to this account.
+ */
+export const deleteAccount = (id: string, identity?: string): void => {
+  const account = listAccounts().find((entry) => entry.id === id);
+  writeAccounts(listAccounts().filter((entry) => entry.id !== id));
   const prefix = `serene.vault.v1.${id}.`;
   const doomed: string[] = [];
   for (let i = 0; i < localStorage.length; i += 1) {
@@ -259,5 +268,13 @@ export const deleteAccount = (id: string): void => {
   }
   doomed.forEach((key) => localStorage.removeItem(key));
   localStorage.removeItem(`serene.onboarded.${id}`);
+  if (identity && identity !== id) localStorage.removeItem(`serene.onboarded.${identity}`);
+  try {
+    if (account && localStorage.getItem('serene.pending.email') === account.email) {
+      localStorage.removeItem('serene.pending.email');
+    }
+  } catch {
+    // A blocked localStorage only leaves a prefill hint behind.
+  }
   clearSession();
 };

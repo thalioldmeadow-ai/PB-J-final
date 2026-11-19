@@ -411,6 +411,16 @@ tokens into reports.
 | 14 | Device revocation | Enrol A1 and A2, sync both, then revoke A2 from A1 (Settings → Encrypted sync → Devices → Revoke, or `POST /api/sync/devices/<id>/revoke`). Keep a queued edit on A2 first. Then retry A2's pull, push, keyring read, keyring publish and a reload. | A2's pull, push and keyring calls return 403 `device_revoked`; its queued edit is retained, not discarded, and the error names the revocation; A2's cached ciphertext and in-memory DEK still decrypt what it already had (documented limitation); A1 keeps syncing, can rotate, and still decrypts every record. The device row remains with `revoked_at` set. |
 | 15 | Account deletion | Delete A through the app with typed confirmation; inspect the test database and the browser cache. | Auth user/profile/wallet/subscription and all A sync rows (records, wraps, devices, operations) are gone; B untouched; local encrypted sync cache cleared on A's device; subsequent A requests 401. |
 
+Scenario 15 was executed 19 Nov 2026 and passed: typed confirmation, cancel and wrong-case are inert;
+a one-shot transport failure left the account, session and local vault intact and the retry succeeded;
+the success notice appeared only after the server confirmed; the local vault, account entry, session
+key and IndexedDB cache were cleared; and the database held zero rows for A in every user-owned table
+(including revoked devices, the sync ledger and the user-keyed spend counters) while B kept its own
+rows. The deleted account's second device was refused on `/api/auth/me`, pull and re-enrol (401) and
+could not sign in again, but kept its already-downloaded ciphertext and two queued edits as documented.
+Both fixtures were then deleted through the same route, leaving 0 auth users and 0 public rows. See
+`docs/account-deletion.md` for the inventory, failure table and limits.
+
 ### Additional checks
 
 - Run the catalog audit with `npm run stage86:rls`. `security:rls-catalog` loads `.env`, which holds

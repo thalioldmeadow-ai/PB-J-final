@@ -257,12 +257,21 @@ export const serverSignOutEverywhere = async (): Promise<string> => {
   return body.message || 'Every session for this account was signed out.';
 };
 
-export const serverDeleteAccount = async (): Promise<string> => {
-  const body = await request<{ message?: string }>('/api/auth/account', {
+export interface AccountDeletionResult {
+  message: string;
+  /** False when the server deleted the sign-in but could not read the rows back. */
+  verified: boolean;
+}
+
+export const serverDeleteAccount = async (): Promise<AccountDeletionResult> => {
+  const body = await request<{ message?: string; verified?: boolean }>('/api/auth/account', {
     method: 'DELETE',
     body: JSON.stringify({ confirm: 'DELETE' }),
   });
-  return body.message || 'Your account and its server-side data were deleted.';
+  return {
+    message: body.message || 'Your account and its server-side data were deleted.',
+    verified: body.verified === true,
+  };
 };
 
 export const serverLogout = async (): Promise<void> => {
