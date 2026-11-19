@@ -368,6 +368,35 @@ const select = async (path: string): Promise<any[]> => {
   return response.body;
 };
 
+/** PostgREST returns at most this many rows per request unless told otherwise. */
+const SELECT_PAGE_SIZE = 500;
+/** A backstop so a server that ignores paging cannot loop forever. */
+const SELECT_MAX_ROWS = 200_000;
+
+/**
+ * Reads every matching row, not just the first page. PostgREST caps a single
+ * response (1,000 rows by default), and an unpaged read loses the excess
+ * silently, which for the account export would mean a truncated download that
+ * still looks successful. `path` must already carry a total order so pages
+ * cannot overlap.
+ */
+const selectAll = async (path: string): Promise<any[]> => {
+  const rows: any[] = [];
+  const separator = path.includes("?") ? "&" : "?";
+  for (let offset = 0; ; offset += SELECT_PAGE_SIZE) {
+    const page = await select(`${path}${separator}limit=${SELECT_PAGE_SIZE}&offset=${offset}`);
+    rows.push(...page);
+    if (page.length < SELECT_PAGE_SIZE) return rows;
+    if (rows.length >= SELECT_MAX_ROWS) {
+      throw new SupabaseAuthError(
+        "This account holds more data than one export can contain. Contact support to export it in parts.",
+        503,
+        "export_too_large",
+      );
+    }
+  }
+};
+
 const numberValue = (value: unknown): number => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -968,7 +997,8 @@ export const clearSupabaseResetCookie = (res: ExpressResponse): void => {
 /**
  * Everything the server holds for one account, as a JSON-serialisable object.
  * The journal is included only as the ciphertext the server stores: it cannot
- * read entries, and neither can this export.
+ * read entries, and neither can this export. List sections are paged so a large
+ * account is exported in full rather than cut off at the server's row cap.
  */
 export const supabaseAccountExport = async (user: {
   id: string;
@@ -978,6 +1008,8 @@ export const supabaseAccountExport = async (user: {
   emailVerified?: boolean;
 }): Promise<Record<string, unknown>> => {
   const id = encodeURIComponent(user.id);
+  // Paged reads: these sections grow with use, and a single page would drop
+  // everything past the server's row cap without any error.
   const [
     profiles,
     subscriptions,
@@ -990,31 +1022,33 @@ export const supabaseAccountExport = async (user: {
     billingAliases,
     legacyImports,
   ] = await Promise.all([
-      select(`/rest/v1/profiles?id=eq.${id}&select=id,display_name,created_at,updated_at`),
+      // age_band and settings are personal profile data; legacy_user_id is an
+      // internal wallet link and is deliberately not exported.
+      select(`/rest/v1/profiles?id=eq.${id}&select=id,display_name,age_band,settings,created_at,updated_at`),
       select(
         `/rest/v1/subscriptions?user_id=eq.${id}&select=plan,status,environment,purchased_at,expires_at,grace_period_ends_at,cancel_at_period_end,created_at,updated_at`,
       ),
       select(
         `/rest/v1/wallets?user_id=eq.${id}&select=plan,balance,allocated,period_credits_used,period_start,period_end,subscription_status,updated_at`,
       ),
-      select(
-        `/rest/v1/credit_transactions?user_id=eq.${id}&select=id,request_id,kind,credits_delta,balance_after,metadata,created_at&order=created_at.asc`,
+      selectAll(
+        `/rest/v1/credit_transactions?user_id=eq.${id}&select=id,request_id,kind,credits_delta,balance_after,metadata,created_at&order=created_at.asc,id.asc`,
       ),
-      select(
-        `/rest/v1/credit_requests?user_id=eq.${id}&select=request_id,action,credits,status,created_at,completed_at&order=created_at.asc`,
+      selectAll(
+        `/rest/v1/credit_requests?user_id=eq.${id}&select=request_id,action,credits,status,created_at,completed_at&order=created_at.asc,id.asc`,
       ),
-      select(
-        `/rest/v1/ai_usage_events?user_id=eq.${id}&select=request_id,provider,model,action,plan,input_tokens,output_tokens,credits,cost_usd,status,created_at&order=created_at.asc`,
+      selectAll(
+        `/rest/v1/ai_usage_events?user_id=eq.${id}&select=request_id,provider,model,action,plan,input_tokens,output_tokens,credits,cost_usd,status,created_at&order=created_at.asc,id.asc`,
       ),
-      select(
-        `/rest/v1/ai_usage_daily?user_id=eq.${id}&select=day,provider,model,action,plan,requests,input_tokens,output_tokens,credits,cost_usd,failures`,
+      selectAll(
+        `/rest/v1/ai_usage_daily?user_id=eq.${id}&select=day,provider,model,action,plan,requests,input_tokens,output_tokens,credits,cost_usd,failures&order=day.asc,provider.asc,model.asc,action.asc,plan.asc`,
       ),
-      select(
-        `/rest/v1/vault_records?user_id=eq.${id}&select=collection,record_id,ciphertext,revision,deleted_at,client_updated_at,created_at,updated_at&order=created_at.asc`,
+      selectAll(
+        `/rest/v1/vault_records?user_id=eq.${id}&select=collection,record_id,ciphertext,revision,deleted_at,client_updated_at,created_at,updated_at&order=created_at.asc,id.asc`,
       ),
-      select(`/rest/v1/billing_customer_aliases?user_id=eq.${id}&select=alias,source,created_at`),
-      select(
-        `/rest/v1/legacy_credit_imports?user_id=eq.${id}&select=source_balance,imported_balance,source_allocated,source_plan,source_history_count,metadata,imported_at`,
+      selectAll(`/rest/v1/billing_customer_aliases?user_id=eq.${id}&select=alias,source,created_at&order=created_at.asc,alias.asc`),
+      selectAll(
+        `/rest/v1/legacy_credit_imports?user_id=eq.${id}&select=source_balance,imported_balance,source_allocated,source_plan,source_history_count,metadata,imported_at&order=imported_at.asc`,
       ),
     ]);
 
@@ -1038,7 +1072,7 @@ export const supabaseAccountExport = async (user: {
     billingAliases,
     legacyCreditImports: legacyImports,
     vaultRecords: {
-      note: "Ciphertext only. Entries are decrypted on the device with the journal password and cannot be read from this export.",
+      note: "Ciphertext only. When the requesting device is unlocked, the decrypted copy is included under localData; this ciphertext cannot be read from the file on its own.",
       records: vault,
     },
   };

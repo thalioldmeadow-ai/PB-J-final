@@ -13,6 +13,7 @@ import {
   toPublicUser,
 } from '../lib/account';
 import { storage } from '../lib/storage';
+import { collectAccountExport, type ExportResult } from '../lib/export';
 import { personalSync } from '../sync/service';
 import { ensureCreditAccount } from '../lib/aiCredits';
 import {
@@ -25,7 +26,6 @@ import {
   serverLoginLegacy,
   serverChangePassword,
   serverDeleteAccount,
-  serverExportAccount,
   serverLogout,
   serverMe,
   serverRegister,
@@ -58,7 +58,7 @@ interface AuthContextType {
   rename: (name: string) => void;
   removeAccount: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string, confirmPassword: string) => Promise<string>;
-  exportData: () => Promise<string>;
+  exportData: () => Promise<ExportResult>;
   signOutEverywhere: () => Promise<string>;
   deleteAccountForever: () => Promise<string>;
 }
@@ -303,25 +303,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const exportData = useCallback(async () => {
     if (!user) throw new ServerAuthError('Sign in to export your account.', 'auth_required', 401);
-    const raw = await serverExportAccount();
-    if (!personalSync.isUnlocked()) return raw;
-    try {
-      const decryptedPersonalData = await personalSync.exportDecrypted();
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      return JSON.stringify(
-        {
-          ...parsed,
-          decryptedPersonalData: {
-            note: 'Decrypted on this device after unlock. Handle this file as sensitive.',
-            records: decryptedPersonalData,
-          },
-        },
-        null,
-        2,
-      );
-    } catch {
-      return raw;
-    }
+    // One assembler for the server rows, the decrypted browser vault and the
+    // decrypted sync records, so the download cannot silently omit a source.
+    return await collectAccountExport();
   }, [user]);
 
   const signOutEverywhere = useCallback(async () => {

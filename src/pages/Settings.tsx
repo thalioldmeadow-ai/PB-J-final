@@ -96,15 +96,21 @@ const Settings: React.FC = () => {
     setDataError(null);
     setDataNotice(null);
     try {
-      const text = await exportData();
-      const blob = new Blob([text], { type: 'application/json' });
+      const result = await exportData();
+      const blob = new Blob([result.text], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.download = `plan-believe-journal-account-${new Date().toISOString().split('T')[0]}.json`;
       link.click();
-      URL.revokeObjectURL(url);
-      setDataNotice('Your account data was downloaded.');
+      // Revoke on the next tick so the download has started; revoking
+      // synchronously can cancel it in some browsers.
+      setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      setDataNotice(
+        result.complete
+          ? 'Your account data was downloaded.'
+          : `Downloaded, but incomplete: ${result.warnings.join(' ')}`,
+      );
     } catch (error) {
       setDataError(error instanceof Error ? error.message : 'The export could not be prepared.');
     } finally {
@@ -806,8 +812,10 @@ const Settings: React.FC = () => {
               Your data
             </h3>
             <p className="text-[10px] leading-relaxed text-muted-foreground">
-              Download a copy of what the server holds for this account. Journal entries stay
-              encrypted in this browser and are not part of that export.
+              Download your account data: server records plus the journal, tasks, mood, health,
+              cycle, budget, meal and assistant entries from this unlocked device. The file is
+              plaintext, so store it somewhere safe. If this device is locked, those entries are
+              left out and the download says so.
             </p>
 
             <button

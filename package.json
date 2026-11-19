@@ -39,6 +39,7 @@
     "sync:migration:test": "tsx tests/sync-migration.test.ts",
     "sync:protocol:test": "tsx tests/sync-protocol.test.ts",
     "sync:service:test": "tsx tests/sync-service.test.ts",
+    "export:test": "tsx tests/account-export.test.ts",
     "sync:rotation:test": "tsx tests/sync-rotation.test.ts",
     "stage86:check": "tsx scripts/stage86/check.ts",
     "stage86:serve": "tsx scripts/stage86/serve.ts",

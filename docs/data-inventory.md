@@ -53,7 +53,9 @@ backup exists; **Unknown** = the provider-side setting could not be read.
   Rate limits and login throttles reset harmlessly.
 - **Browser vault vs `vault_records`.** The server table is designed for ciphertext, but the current
   client keeps the journal in localStorage only. A Supabase backup therefore does **not** currently
-  protect journal entries. This is the largest recovery gap.
+  protect journal entries. This is the largest recovery gap. The account export narrows it for the
+  user (see Account export below): an unlocked device decrypts the vault into the download, and
+  encrypted sync mirrors it once enabled.
 
 ## What cannot be recovered from a database backup
 
@@ -67,3 +69,38 @@ backup exists; **Unknown** = the provider-side setting could not be read.
   before the deletion is the only possible source; restoring a whole database to recover one account
   is a high-impact operation requiring owner approval.
 - Anything older than the retention window.
+
+## Account export
+
+`GET /api/auth/export` (session required) returns what the server holds for the signed-in
+account, and the client adds the parts only an unlocked device can read, so one download covers
+the account. The document is `format: "pbj-account-export-v1"` with these sections:
+
+| Section | Schema | Contents |
+|---|---|---|
+| `account`, `profile`, `subscription`, `wallet` | — | Identity, display name, age band, profile settings, plan and credit balance |
+| `creditTransactions`, `creditRequests`, `aiUsageEvents`, `aiUsageDaily`, `billingAliases`, `legacyCreditImports` | — | Billing and usage history, paged so a large account is complete |
+| `vaultRecords` | — | The encrypted record the server stores: ciphertext only, unreadable from the file alone |
+| `localData` | `pbj-local-data-v1` | All 27 browser vault collections decrypted on this device (journal, tasks, routines, challenges, meals, workouts, sleep, activity, passwords, settings, recipes, lists, cycle, mood, transactions, budget, goals, hydration, shopping, health, AI messages/conversations/memory/credits/actions), with per-collection and total counts |
+| `preferences` | `pbj-preferences-v1` | Theme/text-size/assistant settings, custom mood labels and custom factors (stored unencrypted by the app) |
+| `decryptedPersonalData` | `pbj-synced-records-v1` | Encrypted-sync records decrypted after unlock, with collection and record id |
+| `manifest` | `pbj-export-manifest-v1` | `complete`, `warnings` and the section list; `complete` is false when a section was deliberately left out |
+
+A locked device cannot produce `localData`: the section is written as `included: false` with the
+reason, the manifest says the export is incomplete, and Settings reports “Downloaded, but
+incomplete”. A decryption failure is reported the same way instead of being swallowed.
+
+Deliberately **not** in the export: the local account record (`serene.accounts.v1` salt and
+password check), the session record (`serene.session.v1`, sessionStorage), sync data keys and key
+wraps, recovery keys, Supabase session cookies and access tokens, the service-role key, password
+hashes, and `profiles.legacy_user_id` (an internal link to the old wallet). The user's own password
+list (`serene_passwords`) **is** exported, because it is their record.
+
+Not covered: data that only a third party holds (AI provider request history, RevenueCat customer
+records, Render logs).
+
+**One-way today.** There is no import or restore feature — no route, no UI and no file reader;
+`migrateLocalData` only uploads this browser's vault into encrypted sync. Restoring an export is a
+manual operation, and re-importing it would need to re-encrypt records for the destination account
+rather than reuse another account's key material, plus duplicate handling for existing ids. That is
+a roadmap item, not current behaviour.

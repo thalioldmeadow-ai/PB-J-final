@@ -54,6 +54,8 @@ interface MockUser {
 interface MockProfile {
   id: string;
   display_name: string;
+  age_band: string | null;
+  settings: Record<string, unknown>;
   created_at: string;
   updated_at: string;
 }
@@ -82,6 +84,9 @@ const users = new Map<string, MockUser>();
 const usersByEmail = new Map<string, string>();
 const profiles = new Map<string, MockProfile>();
 const wallets = new Map<string, MockWallet>();
+/** Ciphertext rows the mocked PostgREST serves for the export test. */
+const vaultRows = new Map<string, any[]>();
+let vaultQueries = 0;
 const subscriptions = new Map<string, MockSubscription>();
 const adminUsers = new Set<string>();
 const tokens = new Map<string, { userId: string; expiresIn: number }>();
@@ -126,6 +131,8 @@ const ensureAccount = (userId: string, displayName: string) => {
     profiles.set(userId, {
       id: userId,
       display_name: displayName.slice(0, 80) || "Member",
+      age_band: "adult",
+      settings: { theme: "beige" },
       created_at: created,
       updated_at: created,
     });
@@ -335,13 +342,22 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
     return json(200, adminUsers.has(id) ? [{ user_id: id }] : []);
   }
 
+  if (url.pathname === "/rest/v1/vault_records") {
+    // PostgREST never returns more than the server's row cap, whatever the
+    // caller asks for; the export has to page to see everything.
+    const id = (url.searchParams.get("user_id") || "").replace(/^eq\./, "");
+    const cap = Math.min(Number(url.searchParams.get("limit") || "1000"), 1000);
+    const offset = Number(url.searchParams.get("offset") || "0");
+    vaultQueries += 1;
+    return json(200, (vaultRows.get(id) || []).slice(offset, offset + cap));
+  }
+
   if (
     [
       "/rest/v1/credit_transactions",
       "/rest/v1/credit_requests",
       "/rest/v1/ai_usage_events",
       "/rest/v1/ai_usage_daily",
-      "/rest/v1/vault_records",
       "/rest/v1/billing_customer_aliases",
       "/rest/v1/legacy_credit_imports",
     ].includes(url.pathname)
@@ -634,6 +650,22 @@ try {
   const lifeCookie = lifeLogin.cookie;
   check("lifecycle account signs in", lifeLogin.status === 200 && Boolean(lifeCookie), lifeLogin.body);
 
+  // More rows than the mocked server will return in one response.
+  vaultRows.set(
+    lifeUser.id,
+    Array.from({ length: 1_200 }, (_, index) => ({
+      collection: "stage86_bulk",
+      record_id: `bulk-${index}`,
+      ciphertext: JSON.stringify({ v: 1, alg: "A256GCM", iv: "iv", ct: `ct-${index}` }),
+      revision: 1,
+      deleted_at: null,
+      client_updated_at: nowIso(),
+      created_at: nowIso(),
+      updated_at: nowIso(),
+    })),
+  );
+  const vaultQueriesBefore = vaultQueries;
+
   response = await call("/api/auth/export", { headers: { Cookie: lifeCookie } });
   const exportText = JSON.stringify(response.body);
   check("export returns the signed-in account's own data", response.status === 200
@@ -650,6 +682,13 @@ try {
     && !exportText.includes("phase4-service-role-key")
     && !/auth_hash|authHash|"salt"/i.test(exportText),
     Object.keys(response.body || {}));
+  check("export pages past the server row cap instead of cutting off at 1,000 records",
+    (response.body?.vaultRecords?.records || []).length === 1_200
+    && vaultQueries - vaultQueriesBefore === 3,
+    { rows: (response.body?.vaultRecords?.records || []).length, pages: vaultQueries - vaultQueriesBefore });
+  check("export includes the profile's age band and settings",
+    response.body?.profile?.age_band === "adult" && response.body?.profile?.settings?.theme === "beige",
+    response.body?.profile);
   check("export keeps each collection separate", Array.isArray(response.body?.creditTransactions)
     && Array.isArray(response.body?.aiUsageEvents)
     && Array.isArray(response.body?.creditRequests)
