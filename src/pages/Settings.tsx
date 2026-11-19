@@ -7,7 +7,6 @@ import { cn } from '../lib/utils';
 import { Link } from 'react-router-dom';
 import { storage } from '../lib/storage';
 import { fetchAiStatus } from '../lib/ai';
-import SubscriptionPanel from '../components/SubscriptionPanel';
 import { ServerAuthError } from '../lib/serverAuth';
 import SyncSettings from '../components/SyncSettings';
 import {
@@ -403,8 +402,6 @@ const Settings: React.FC = () => {
           <Lightbulb className="w-5 h-5 text-primary" />
           <h2 className="text-lg font-semibold tracking-tight">AI assistant</h2>
         </div>
-
-        <SubscriptionPanel user={user?.uid} email={user?.email} />
 
         <div className="p-4 rounded-2xl bg-card border border-border shadow-sm space-y-4">
           <div className="flex items-center justify-between gap-3">
