@@ -169,18 +169,22 @@ export class PersonalSyncService {
     if (keys.size === 0) throw new Error("No matching key wrap could be unlocked.");
     const newestVersion = Math.max(...this.wraps.map((wrap) => wrap.keyVersion), ...keys.keys());
     const unlockedVersion = Math.max(...keys.keys());
-    this.dataKeys = keys;
-    this.dataKey = keys.get(unlockedVersion) ?? null;
-    this.keyVersion = unlockedVersion;
     // A passphrase wrap from before a rotation can open old records but not the
     // newest key version. Never report "ready" in that state: it would silently
-    // hide new records and write new local edits under an obsolete key.
+    // hide new records and write new local edits under an obsolete key. The
+    // check therefore runs before anything is installed, so a rejected unlock
+    // leaves no data key in memory and cannot leave the service half-unlocked.
     if (unlockedVersion < newestVersion) {
-      this.setStatus("locked");
+      // A device that is already unlocked with the newest version keeps that
+      // state: a failed attempt with an obsolete secret must not demote it.
+      if (this.dataKey === null || this.keyVersion < newestVersion) this.setStatus("locked");
       throw new Error(
         `This secret only unlocks key version ${unlockedVersion}; key version ${newestVersion} needs its recovery wrap. Use the recovery key to unlock the newest data.`,
       );
     }
+    this.dataKeys = keys;
+    this.dataKey = keys.get(unlockedVersion) ?? null;
+    this.keyVersion = unlockedVersion;
     this.setStatus("ready");
   }
 
