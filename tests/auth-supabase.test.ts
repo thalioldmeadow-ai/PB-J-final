@@ -87,6 +87,21 @@ const wallets = new Map<string, MockWallet>();
 /** Ciphertext rows the mocked PostgREST serves for the export test. */
 const vaultRows = new Map<string, any[]>();
 let vaultQueries = 0;
+
+interface MockVaultDevice {
+  user_id: string;
+  device_id: string;
+  label: string;
+  key_version: number;
+  last_seen_at: string;
+  revoked_at: string | null;
+}
+
+const vaultDevices = new Map<string, Map<string, MockVaultDevice>>();
+const deviceRows = (userId: string) => {
+  if (!vaultDevices.has(userId)) vaultDevices.set(userId, new Map());
+  return vaultDevices.get(userId)!;
+};
 const subscriptions = new Map<string, MockSubscription>();
 const adminUsers = new Set<string>();
 const tokens = new Map<string, { userId: string; expiresIn: number }>();
@@ -342,6 +357,39 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
     return json(200, adminUsers.has(id) ? [{ user_id: id }] : []);
   }
 
+  if (url.pathname === "/rest/v1/vault_key_wraps") {
+    // Enrolment upserts wraps; the revocation checks only need the write to succeed.
+    return method === "GET" ? json(200, []) : noContent(201);
+  }
+
+  if (url.pathname === "/rest/v1/vault_devices") {
+    const userId = (url.searchParams.get("user_id") || "").replace(/^eq\./, "");
+    const wanted = (url.searchParams.get("device_id") || "").replace(/^eq\./, "");
+    const rows = [...deviceRows(userId).values()].filter((row) => !wanted || row.device_id === wanted);
+    if (method === "GET") return json(200, rows);
+    if (method === "POST") {
+      for (const incoming of Array.isArray(body) ? body : [body]) {
+        // The row body carries its own user_id; the query string does not.
+        const owner = String(incoming.user_id || userId);
+        const existing = deviceRows(owner).get(String(incoming.device_id));
+        deviceRows(owner).set(String(incoming.device_id), {
+          user_id: owner,
+          device_id: String(incoming.device_id),
+          label: String(incoming.label ?? "Device"),
+          key_version: Number(incoming.key_version ?? 1),
+          last_seen_at: String(incoming.last_seen_at ?? nowIso()),
+          // merge-duplicates never clears a revocation the payload omits.
+          revoked_at: existing?.revoked_at ?? incoming.revoked_at ?? null,
+        });
+      }
+      return noContent(201);
+    }
+    if (method === "PATCH") {
+      for (const row of rows) Object.assign(row, body, { revoked_at: row.revoked_at ?? body.revoked_at ?? null });
+      return json(200, rows);
+    }
+  }
+
   if (url.pathname === "/rest/v1/vault_records") {
     // PostgREST never returns more than the server's row cap, whatever the
     // caller asks for; the export has to page to see everything.
@@ -373,8 +421,10 @@ const supabaseFetch = async (input: any, init?: any): Promise<Response> => {
 (globalThis as any).fetch = supabaseFetch;
 
 const authRouter = await import("../server/auth");
+const syncRouter = await import("../server/sync");
 const app = express();
 app.use("/api/auth", express.json({ limit: "32kb" }), authRouter.default);
+app.use("/api/sync", express.json({ limit: "256kb" }), syncRouter.default);
 const listener = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => listener.once("listening", () => resolve()));
 const base = `http://127.0.0.1:${(listener.address() as AddressInfo).port}`;
@@ -694,6 +744,127 @@ try {
     && Array.isArray(response.body?.creditRequests)
     && Array.isArray(response.body?.billingAliases)
     && Array.isArray(response.body?.legacyCreditImports), Object.keys(response.body || {}));
+
+  // --- device revocation --------------------------------------------------
+  const deviceAccount = createUser("devices-a@example.test", "device account password", true);
+  const deviceAccountB = createUser("devices-b@example.test", "device account password", true);
+  const deviceACookie = (await login("devices-a@example.test", "device account password")).cookie;
+  const deviceBCookie = (await login("devices-b@example.test", "device account password")).cookie;
+  check("both device accounts sign in", Boolean(deviceACookie) && Boolean(deviceBCookie));
+
+  const deviceOne = "synthdevice0001";
+  const deviceTwo = "synthdevice0002";
+  const deviceBOne = "synthdevice000b";
+  const keyringBody = (deviceId: string) => ({
+    deviceId,
+    label: "Synthetic device",
+    keyVersion: 1,
+    wraps: [
+      { method: "recovery", keyVersion: 1, wrapped: { v: 1, alg: "A256GCM", iv: "abcdefghijklmnop", ct: "abcdefghijklmnopqrstuv" } },
+    ],
+  });
+  const syncCall = (route: string, cookie: string, deviceId: string | null, init: { method?: string; body?: unknown } = {}) =>
+    call(route, {
+      method: init.method || "GET",
+      headers: {
+        "Content-Type": "application/json",
+        Cookie: cookie,
+        ...(deviceId ? { "x-pbj-device-id": deviceId } : {}),
+      },
+      ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+    });
+
+  response = await call(`/api/sync/devices/${deviceOne}/revoke`, {
+    method: "POST",
+    headers: jsonHeaders(),
+    body: "{}",
+  });
+  check("revoking a device requires a session", response.status === 401, response.body);
+
+  response = await syncCall("/api/sync/pull", deviceACookie, null);
+  check("a sync request must name its device", response.status === 400 && response.body?.code === "device_required", response.body);
+  response = await syncCall("/api/sync/pull", deviceACookie, "unknown-device-0001");
+  check("an unenrolled device cannot pull", response.status === 403 && response.body?.code === "device_not_enrolled", response.body);
+
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceOne, {
+    method: "POST",
+    body: { ...keyringBody(deviceTwo) },
+  });
+  check("a device cannot enrol under a different device id", response.status === 400 && response.body?.code === "device_mismatch", response.body);
+
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceOne, { method: "POST", body: keyringBody(deviceOne) });
+  check("the first device enrols", response.status === 200 && response.body?.ok === true, response.body);
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceOne);
+  check("the owning account can list its devices", response.status === 200
+    && response.body?.devices?.length === 1
+    && response.body.devices[0].deviceId === deviceOne
+    && response.body.devices[0].revokedAt === null, response.body?.devices);
+  response = await syncCall("/api/sync/pull", deviceACookie, deviceOne);
+  check("the enrolled device can pull", response.status === 200 && Array.isArray(response.body?.records), response.body);
+
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceTwo, { method: "POST", body: keyringBody(deviceTwo) });
+  check("a second device enrols", response.status === 200, response.body);
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceOne);
+  check("both devices are listed before revocation", response.status === 200 && response.body?.devices?.length === 2, response.body?.devices);
+
+  response = await syncCall(`/api/sync/devices/${deviceTwo}/revoke`, deviceACookie, deviceOne, { method: "POST", body: {} });
+  const revokedAt = response.body?.revokedAt;
+  check("the owner can revoke one of its devices", response.status === 200 && response.body?.ok === true
+    && typeof revokedAt === "string" && !Number.isNaN(Date.parse(revokedAt)), response.body);
+
+  const recordsBeforeRevokedPush = vaultRows.get(deviceAccount.id)?.length ?? 0;
+  response = await syncCall("/api/sync/pull", deviceACookie, deviceTwo);
+  check("a revoked device cannot pull", response.status === 403 && response.body?.code === "device_revoked", response.body);
+  response = await syncCall("/api/sync/push", deviceACookie, deviceTwo, { method: "POST", body: {} });
+  check("a revoked device is refused before its payload is read", response.status === 403
+    && response.body?.code === "device_revoked" && (vaultRows.get(deviceAccount.id)?.length ?? 0) === recordsBeforeRevokedPush, response.body);
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceTwo);
+  check("a revoked device cannot read the keyring", response.status === 403 && response.body?.code === "device_revoked", response.body);
+
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceTwo, {
+    method: "POST",
+    body: { ...keyringBody(deviceTwo), revoked_at: null },
+  });
+  check("a revoked device cannot re-enrol or clear its revocation", response.status === 403
+    && response.body?.code === "device_revoked"
+    && deviceRows(deviceAccount.id).get(deviceTwo)?.revoked_at === revokedAt, deviceRows(deviceAccount.id).get(deviceTwo));
+
+  response = await syncCall("/api/sync/pull", deviceACookie, deviceOne);
+  check("the remaining device keeps working", response.status === 200, response.status);
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceOne);
+  const listed = response.body?.devices || [];
+  check("the revoked device stays listed with its revocation time", listed.length === 2
+    && listed.find((entry: any) => entry.deviceId === deviceTwo)?.revokedAt === revokedAt, listed);
+
+  response = await syncCall(`/api/sync/devices/${deviceTwo}/revoke`, deviceACookie, deviceOne, { method: "POST", body: {} });
+  check("revoking twice is safe and reports the original time", response.status === 200
+    && response.body?.alreadyRevoked === true && response.body?.revokedAt === revokedAt, response.body);
+  response = await syncCall(`/api/sync/devices/${deviceBOne}/revoke`, deviceACookie, deviceOne, { method: "POST", body: {} });
+  check("revoking an unknown device fails closed", response.status === 404 && response.body?.code === "device_not_found", response.body);
+  response = await syncCall("/api/sync/devices/x/revoke", deviceACookie, deviceOne, { method: "POST", body: {} });
+  check("an invalid device id is rejected", response.status === 400 && response.body?.code === "invalid_device", response.body);
+
+  response = await syncCall("/api/sync/keyring", deviceBCookie, deviceBOne, { method: "POST", body: keyringBody(deviceBOne) });
+  check("account B enrols its own device", response.status === 200, response.body);
+  response = await syncCall(`/api/sync/devices/${deviceOne}/revoke`, deviceBCookie, deviceBOne, { method: "POST", body: {} });
+  check("account B cannot revoke account A's device", response.status === 404, response.body);
+  response = await syncCall("/api/sync/keyring", deviceACookie, deviceOne);
+  check("account A's active device survived account B's attempt", (response.body?.devices || [])
+    .find((entry: any) => entry.deviceId === deviceOne)?.revokedAt === null, response.body?.devices);
+
+  response = await syncCall("/api/sync/keyring", deviceBCookie, deviceBOne, {
+    method: "POST",
+    body: { ...keyringBody(deviceBOne), user_id: deviceAccount.id },
+  });
+  check("a request cannot choose device ownership", response.status === 400 && response.body?.code === "invalid_payload", response.body);
+  response = await syncCall(`/api/sync/devices/${deviceBOne}/revoke`, deviceBCookie, deviceBOne, { method: "POST", body: {} });
+  check("account B can revoke its own device", response.status === 200 && response.body?.ok === true, response.body);
+  check("revocation deleted no devices or records", deviceRows(deviceAccount.id).size === 2
+    && deviceRows(deviceAccountB.id).size === 1
+    && Array.isArray(vaultRows.get(deviceAccount.id) || []), {
+    aDevices: deviceRows(deviceAccount.id).size,
+    bDevices: deviceRows(deviceAccountB.id).size,
+  });
 
   // --- sign out everywhere -------------------------------------------------
   const secondLogin = await login("lifecycle@example.test", "lifecycle password");

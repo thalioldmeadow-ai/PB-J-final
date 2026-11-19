@@ -67,6 +67,11 @@ entry text, email content, IP addresses or device fingerprints are added.
   service-role key for these routes, so RLS remains the final ownership check.
 - The service-role client remains server-only for jobs that already require it.
 - `vault_key_wraps` and `vault_devices` are owner-scoped by RLS and cascade on account deletion.
+- Each sync request carries the sending device id. Pull and push require an enrolment that is not
+  revoked; the keyring publish refuses a revoked device, so it cannot re-register itself. Revocation
+  keeps the row (with `revoked_at`) and never deletes records, wraps or other devices. It cannot
+  erase ciphertext or keys the device already downloaded, and it does not end that device's account
+  session — see `docs/encryption-and-key-management.md` for the exact guarantee.
 
 ## Failure and deletion behaviour
 

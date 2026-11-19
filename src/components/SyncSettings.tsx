@@ -12,6 +12,7 @@ const labels: Record<SyncLifecycle, string> = {
   offline: 'Offline: changes are queued on this device.',
   pending: 'Changes are encrypted and waiting to upload.',
   conflict: 'Two devices changed the same record. Open the app on each device before choosing a version.',
+  revoked: 'This device was revoked for encrypted sync by another device. It can no longer sync or enrol again.',
   error: 'Sync needs attention. Your local data is unchanged.',
 };
 
@@ -25,8 +26,25 @@ const SyncSettings: React.FC = () => {
   const [passphrase, setPassphrase] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [devices, setDevices] = useState<Array<{ deviceId: string; label: string; keyVersion: number; lastSeenAt: string; revokedAt: string | null }>>([]);
+  const [devicesError, setDevicesError] = useState<string | null>(null);
+  const currentDeviceId = personalSync.getDeviceId();
 
   useEffect(() => personalSync.subscribe(setStatus), []);
+
+  const loadDevices = async () => {
+    try {
+      setDevices(await personalSync.listDevices());
+      setDevicesError(null);
+    } catch (failure) {
+      setDevicesError(failure instanceof Error ? failure.message : 'The device list could not be loaded.');
+    }
+  };
+
+  const available = status !== 'unavailable';
+  useEffect(() => {
+    if (available) void loadDevices();
+  }, [available]);
 
   useEffect(() => {
     if (status !== 'conflict') {
@@ -68,6 +86,63 @@ const SyncSettings: React.FC = () => {
           <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">Status</span>
           <span className="text-[10px] font-bold text-foreground text-right">{labels[status]}</span>
         </div>
+
+        {available && (
+          <div className="space-y-2 rounded-xl border border-border p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                Devices
+              </span>
+              <button
+                onClick={() => void loadDevices()}
+                disabled={busy !== null}
+                className="rounded-lg border border-border px-2 py-1 text-[9px] font-bold uppercase tracking-wider disabled:opacity-40"
+              >
+                Refresh
+              </button>
+            </div>
+            {devices.length === 0 && !devicesError && (
+              <p className="text-[10px] text-muted-foreground">No device is enrolled yet.</p>
+            )}
+            {devices.map((device) => (
+              <div
+                key={device.deviceId}
+                className="flex items-start justify-between gap-2 rounded-lg border border-border bg-muted/20 px-2 py-1.5"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <p className="truncate text-[10px] font-bold text-foreground">
+                    {device.label || 'Device'}
+                    {device.deviceId === currentDeviceId ? ' · this device' : ''}
+                  </p>
+                  <p className="text-[9px] text-muted-foreground">
+                    {device.revokedAt
+                      ? `Revoked ${new Date(device.revokedAt).toLocaleString()}`
+                      : `Key v${device.keyVersion} · last seen ${new Date(device.lastSeenAt).toLocaleString()}`}
+                  </p>
+                </div>
+                {!device.revokedAt && device.deviceId !== currentDeviceId && (
+                  <button
+                    onClick={() => void run(`revoke-${device.deviceId}`, async () => {
+                      await personalSync.revokeDevice(device.deviceId);
+                      setNotice('That device was revoked. It can no longer sync or enrol again.');
+                      await loadDevices();
+                    })}
+                    disabled={busy !== null}
+                    className="rounded-lg border border-rose-300 px-2 py-1 text-[9px] font-bold uppercase tracking-wider text-rose-700 disabled:opacity-40"
+                  >
+                    {busy === `revoke-${device.deviceId}` ? 'Revoking…' : 'Revoke'}
+                  </button>
+                )}
+              </div>
+            ))}
+            {devicesError && <p className="text-[9px] text-rose-600">{devicesError}</p>}
+            <p className="text-[9px] leading-relaxed text-muted-foreground">
+              Revoking stops a device from pulling or pushing synced data and stops it enrolling again. It
+              cannot erase entries or keys that device already downloaded, and it does not sign that device
+              out of the account itself.
+            </p>
+          </div>
+        )}
 
         {status === 'setup_required' && !recoveryKey && (
           <button

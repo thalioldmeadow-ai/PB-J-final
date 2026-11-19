@@ -28,7 +28,14 @@ import {
   type SyncStatus,
 } from "./engine";
 import { IdbSyncStore, clearEncryptedSyncCache } from "./idb";
-import { HttpSyncAdapter, fetchStoredKeyring, publishKeyring } from "./http";
+import {
+  HttpSyncAdapter,
+  SyncRequestError,
+  fetchStoredKeyring,
+  publishKeyring,
+  revokeDevice as revokeDeviceRequest,
+  type StoredDevice,
+} from "./http";
 import { planLegacyMigration, type MigrationReport } from "./migration";
 import { reencryptRecords, type RotationReport } from "./rotation";
 
@@ -41,6 +48,7 @@ export type SyncLifecycle =
   | "offline"
   | "pending"
   | "conflict"
+  | "revoked"
   | "error";
 
 const DEVICE_KEY = "serene.sync.device.v1";
@@ -114,13 +122,13 @@ export class PersonalSyncService {
     this.knownIds.clear();
     this.store = typeof indexedDB !== "undefined" ? new IdbSyncStore(userId) : new MemorySyncStore();
     this.engine = new SyncEngine({
-      adapter: new HttpSyncAdapter(),
+      adapter: new HttpSyncAdapter(deviceId),
       store: this.store,
       isOnline: () => typeof navigator === "undefined" || navigator.onLine,
     });
     this.listenForLocalWrites();
     try {
-      const stored = await fetchStoredKeyring();
+      const stored = await fetchStoredKeyring(deviceId);
       this.wraps = Array.isArray(stored.wraps) ? stored.wraps : [];
       this.keyVersion = this.wraps.reduce((max, wrap) => Math.max(max, wrap.keyVersion), 1);
       this.setStatus(this.wraps.length > 0 ? "locked" : "setup_required");
@@ -142,9 +150,39 @@ export class PersonalSyncService {
       } catch {
         // The storage bridge will seed ids on its first write.
       }
-    } catch {
-      this.setStatus("unavailable");
+        } catch (error) {
+      // A revoked device is a different state from an unavailable server: the
+      // user needs to know why this device stopped syncing.
+      this.setStatus(
+        error instanceof SyncRequestError && error.code === "device_revoked" ? "revoked" : "unavailable",
+      );
     }
+  }
+
+  /** The stable id this browser uses as its sync enrolment. */
+  getDeviceId(): string {
+    return deviceId();
+  }
+
+  /** Devices enrolled on this account, including revoked ones. */
+  async listDevices(): Promise<StoredDevice[]> {
+    const stored = await fetchStoredKeyring(deviceId);
+    return Array.isArray(stored.devices) ? stored.devices : [];
+  }
+
+  /**
+   * Revoke one enrolled device. From then on the server refuses that device id
+   * for pull, push and re-enrolment. This never deletes records, key wraps or
+   * other devices, and it cannot erase data or keys the revoked device already
+   * downloaded before the revocation.
+   */
+  async revokeDevice(target: string): Promise<{ ok: boolean; alreadyRevoked?: boolean }> {
+    const result = await revokeDeviceRequest(target);
+    if (target === deviceId()) {
+      this.lock();
+      this.setStatus("revoked");
+    }
+    return result;
   }
 
   /** Create the first keyring and return the one-time recovery key. */
@@ -210,7 +248,17 @@ export class PersonalSyncService {
    * multiple key versions; the same recovery key opens each version, and all
    * successful keys are kept in memory so mixed-version records can be read.
    */
+  /** A revoked device must say so instead of reporting a missing secret. */
+  private refuseIfRevoked(): void {
+    if (this.lifecycle === "revoked") {
+      throw new Error(
+        "This device was revoked for encrypted sync. Sign in on an authorised device, or enrol this browser again.",
+      );
+    }
+  }
+
   async unlockWithRecoveryKey(recoveryKey: string): Promise<void> {
+    this.refuseIfRevoked();
     const wraps = this.wraps
       .filter((entry) => entry.method === "recovery")
       .sort((a, b) => b.keyVersion - a.keyVersion);
@@ -232,6 +280,7 @@ export class PersonalSyncService {
   }
 
   async unlockWithPassphrase(passphrase: string): Promise<void> {
+    this.refuseIfRevoked();
     const wraps = this.wraps
       .filter((entry) => entry.method === "passphrase")
       .sort((a, b) => b.keyVersion - a.keyVersion);

@@ -42,6 +42,7 @@
     "export:test": "tsx tests/account-export.test.ts",
     "sync:rotation:test": "tsx tests/sync-rotation.test.ts",
     "stage86:check": "tsx scripts/stage86/check.ts",
+    "stage86:rls": "tsx scripts/stage86/rls-audit.ts",
     "stage86:serve": "tsx scripts/stage86/serve.ts",
     "stage86:target:test": "tsx tests/stage86-target.test.ts",
     "stage86:migrations:audit": "tsx scripts/stage86/audit-migrations.ts",

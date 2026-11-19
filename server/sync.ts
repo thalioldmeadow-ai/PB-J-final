@@ -68,6 +68,88 @@ const sessionFor = (req: Request, res: Response): { userId: string; token: strin
   return { userId: user.id, token };
 };
 
+const DEVICE_PATTERN = /^[A-Za-z0-9_-]{8,128}$/;
+
+interface DeviceRow {
+  device_id: string;
+  label: string;
+  key_version: number;
+  last_seen_at: string;
+  revoked_at: string | null;
+}
+
+const deviceHeader = (req: Request): string | null => {
+  const value = String(req.get("x-pbj-device-id") || "");
+  return DEVICE_PATTERN.test(value) ? value : null;
+};
+
+const findDevice = async (
+  userId: string,
+  token: string,
+  deviceId: string,
+): Promise<DeviceRow | null | "unavailable"> => {
+  const response = await rest(
+    token,
+    `/rest/v1/vault_devices?user_id=eq.${encodeURIComponent(userId)}` +
+      `&device_id=eq.${encodeURIComponent(deviceId)}` +
+      "&select=device_id,label,key_version,last_seen_at,revoked_at&limit=1",
+  );
+  if (response.status !== 200 || !Array.isArray(response.body)) return "unavailable";
+  return (response.body[0] as DeviceRow) ?? null;
+};
+
+/**
+ * Every sync request names the device that sends it. The session identifies the
+ * account; the device id identifies which enrolled device may still sync.
+ *
+ * - `sync` requires a live enrolment, so a revoked or unknown device cannot
+ *   pull or push.
+ * - `enrol` is the keyring publish: an unknown device may register itself, but
+ *   a revoked one may not register again and cannot clear its revocation.
+ * - `browse` is the keyring read used by a brand-new device before it unlocks;
+ *   unknown devices may read, revoked devices may not.
+ */
+const authorisedDevice = async (
+  req: Request,
+  res: Response,
+  session: { userId: string; token: string },
+  mode: "sync" | "enrol" | "browse",
+): Promise<{ deviceId: string } | null> => {
+  const deviceId = deviceHeader(req);
+  if (!deviceId) {
+    res.status(400).json({
+      error: "This app build did not identify its device. Reload the app and try again.",
+      code: "device_required",
+    });
+    return null;
+  }
+  if (mode === "enrol" && req.body?.deviceId !== deviceId) {
+    res.status(400).json({ error: "The device id does not match this request.", code: "device_mismatch" });
+    return null;
+  }
+  const device = await findDevice(session.userId, session.token, deviceId);
+  if (device === "unavailable") {
+    res.status(503).json({ error: "This device's sync status could not be checked.", code: "sync_unavailable" });
+    return null;
+  }
+  if (device?.revoked_at) {
+    res.status(403).json({
+      error:
+        "This device was revoked for encrypted sync. It cannot sync or enrol again; sign in on an authorised device.",
+      code: "device_revoked",
+    });
+    return null;
+  }
+  if (!device && mode === "sync") {
+    res.status(403).json({
+      error: "This device is not enrolled for encrypted sync.",
+      code: "device_not_enrolled",
+    });
+    return null;
+  }
+  return { deviceId };
+};
+
 const rowPath = (userId: string, collection: string, recordId: string): string =>
   `/rest/v1/vault_records?user_id=eq.${encodeURIComponent(userId)}` +
   `&collection=eq.${encodeURIComponent(collection)}&record_id=eq.${encodeURIComponent(recordId)}`;
@@ -90,6 +172,7 @@ router.get("/pull", async (req: Request, res: Response) => {
   const session = sessionFor(req, res);
   if (!session) return;
   res.setHeader("Cache-Control", "no-store");
+  if (!(await authorisedDevice(req, res, session, "sync"))) return;
   try {
     const response = await rest(
       session.token,
@@ -114,6 +197,9 @@ router.post("/push", async (req: Request, res: Response) => {
   const session = sessionFor(req, res);
   if (!session) return;
   res.setHeader("Cache-Control", "no-store");
+  // A revoked device must not be able to upload queued work, so this runs
+  // before the payload is even validated.
+  if (!(await authorisedDevice(req, res, session, "sync"))) return;
   const validation = validatePushPayload(req.body);
   if (validation.ok === false) {
     return res.status(validation.code === "too_large" ? 413 : 400).json({
@@ -336,6 +422,7 @@ router.get("/keyring", async (req: Request, res: Response) => {
   const session = sessionFor(req, res);
   if (!session) return;
   res.setHeader("Cache-Control", "no-store");
+  if (!(await authorisedDevice(req, res, session, "browse"))) return;
   try {
     const [wraps, devices] = await Promise.all([
       rest(
@@ -346,7 +433,7 @@ router.get("/keyring", async (req: Request, res: Response) => {
       rest(
         session.token,
         `/rest/v1/vault_devices?user_id=eq.${encodeURIComponent(session.userId)}` +
-          `&select=device_id,label,key_version,last_seen_at&order=last_seen_at.desc`,
+          `&select=device_id,label,key_version,last_seen_at,revoked_at&order=last_seen_at.desc`,
       ),
     ]);
     if (wraps.status !== 200 || devices.status !== 200) {
@@ -364,6 +451,7 @@ router.get("/keyring", async (req: Request, res: Response) => {
         label: row.label,
         keyVersion: row.key_version,
         lastSeenAt: row.last_seen_at,
+        revokedAt: row.revoked_at ?? null,
       })),
     });
   } catch {
@@ -375,6 +463,7 @@ router.post("/keyring", async (req: Request, res: Response) => {
   const session = sessionFor(req, res);
   if (!session) return;
   res.setHeader("Cache-Control", "no-store");
+  if (!(await authorisedDevice(req, res, session, "enrol"))) return;
   const invalid = validateKeyring(req.body);
   if (invalid) return res.status(400).json({ error: invalid, code: "invalid_payload" });
 
@@ -418,6 +507,54 @@ router.post("/keyring", async (req: Request, res: Response) => {
     return res.json({ ok: true });
   } catch {
     return res.status(503).json({ error: "The keyring could not be saved.", code: "sync_unavailable" });
+  }
+});
+
+/**
+ * Revoke one device. This never deletes records, key wraps or other devices:
+ * it marks the enrolment so the server refuses that device id afterwards. A
+ * device that already downloaded ciphertext keeps its copy, and a device
+ * holding the recovery key or an unwrapped data key keeps that ability; see
+ * docs/encryption-and-key-management.md for the exact guarantee.
+ */
+router.post("/devices/:deviceId/revoke", async (req: Request, res: Response) => {
+  const session = sessionFor(req, res);
+  if (!session) return;
+  res.setHeader("Cache-Control", "no-store");
+  const deviceId = String(req.params.deviceId || "");
+  if (!DEVICE_PATTERN.test(deviceId)) {
+    return res.status(400).json({ error: "Invalid device id.", code: "invalid_device" });
+  }
+  try {
+    const device = await findDevice(session.userId, session.token, deviceId);
+    if (device === "unavailable") {
+      return res.status(503).json({ error: "This device's sync status could not be checked.", code: "sync_unavailable" });
+    }
+    // A device belonging to another account is indistinguishable from one that
+    // does not exist: never confirm another account's device id.
+    if (!device) {
+      return res.status(404).json({ error: "That device is not enrolled on this account.", code: "device_not_found" });
+    }
+    if (device.revoked_at) {
+      return res.json({ ok: true, deviceId, alreadyRevoked: true, revokedAt: device.revoked_at });
+    }
+    const revokedAt = new Date().toISOString();
+    const write = await rest(
+      session.token,
+      `/rest/v1/vault_devices?user_id=eq.${encodeURIComponent(session.userId)}` +
+        `&device_id=eq.${encodeURIComponent(deviceId)}`,
+      {
+        method: "PATCH",
+        headers: { Prefer: "return=representation" },
+        body: JSON.stringify({ revoked_at: revokedAt }),
+      },
+    );
+    if (write.status < 200 || write.status >= 300) {
+      return res.status(503).json({ error: "That device could not be revoked right now.", code: "sync_unavailable" });
+    }
+    return res.json({ ok: true, deviceId, revokedAt });
+  } catch {
+    return res.status(503).json({ error: "That device could not be revoked right now.", code: "sync_unavailable" });
   }
 });
 

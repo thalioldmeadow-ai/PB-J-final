@@ -105,8 +105,13 @@ try {
   await exec(platformDefaults);
 
   const migrations = fs.readdirSync(MIGRATION_DIR).filter((name) => name.endsWith(".sql")).sort();
-  check("14 migrations are present", migrations.length === 14, migrations);
-  check("the hardening migration is last", migrations[migrations.length - 1] === HARDENING, migrations.at(-1));
+  check("15 migrations are present", migrations.length === 15, migrations);
+  check("the privilege-hardening migration is present", migrations.includes(HARDENING), HARDENING);
+  check(
+    "only metadata changes follow the privilege hardening",
+    migrations.slice(migrations.indexOf(HARDENING) + 1).every((name) => name.includes("device_revocation")),
+    migrations.slice(migrations.indexOf(HARDENING) + 1),
+  );
 
   // Prove the simulation is faithful before trusting it: the first migration
   // must already hand `authenticated` EXECUTE on a SECURITY DEFINER function
@@ -119,7 +124,7 @@ try {
   );
   check("the simulated platform ACL exposes functions before hardening", simulatedLeak === true);
 
-  for (const migration of migrations.slice(3, -1)) {
+  for (const migration of migrations.slice(3, migrations.indexOf(HARDENING))) {
     await exec(fs.readFileSync(path.join(MIGRATION_DIR, migration), "utf8"));
   }
   // A sequence that existed before the hardening migration, as the platform
@@ -134,8 +139,10 @@ try {
   `);
   check("the simulated platform ACL exposes existing sequences before hardening", legacySeqExposed === true);
 
-  await exec(fs.readFileSync(path.join(MIGRATION_DIR, migrations[migrations.length - 1]), "utf8"));
-  check("all 14 migrations apply to a fresh schema with Supabase defaults", true);
+  for (const migration of migrations.slice(migrations.indexOf(HARDENING))) {
+    await exec(fs.readFileSync(path.join(MIGRATION_DIR, migration), "utf8"));
+  }
+  check("all 15 migrations apply to a fresh schema with Supabase defaults", true);
 
   // ----------------------------------------------------- function matrix
   const functions = await rows<{

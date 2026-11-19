@@ -159,8 +159,8 @@ try {
   await server.initialise();
   await server.start();
 
-  check("14 migration files are reviewed", files.length === 14, files.length);
-  check("the hardening migration is last", files.at(-1)?.file.includes("harden_privilege_defaults") === true);
+  check("15 migration files are reviewed", files.length === 15, files.length);
+  check("the last migration is the device-revocation change", files.at(-1)?.file.includes("device_revocation") === true);
 
   // Create the throwaway databases before the main chain runs: createDatabase
   // clones an existing database, and a clone of an already-migrated one would
@@ -255,7 +255,7 @@ try {
     return { appliedAgain, skipped };
   })();
   check("a fully recorded chain applies nothing", resume.appliedAgain.length === 0, resume.appliedAgain);
-  check("a fully recorded chain reports all versions as skipped", resume.skipped.length === 14);
+  check("a fully recorded chain reports all versions as skipped", resume.skipped.length === 15);
 
   // ---- failure path: a failing file stops the chain and leaves no partial work
   const failClient = connect("rehearsal_fail");

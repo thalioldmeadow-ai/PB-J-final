@@ -55,7 +55,7 @@ try {
   await exec(bootstrap);
   const migrationDir = path.join(process.cwd(), "supabase", "migrations");
   const migrations = fs.readdirSync(migrationDir).filter((name) => name.endsWith(".sql")).sort();
-  check("14 reviewed migrations are present", migrations.length === 14, migrations);
+  check("15 reviewed migrations are present", migrations.length === 15, migrations);
   for (const migration of migrations) {
     await exec(fs.readFileSync(path.join(migrationDir, migration), "utf8"));
   }
@@ -152,6 +152,59 @@ try {
     [userId],
   );
   check("deleting the auth user cascades wraps, devices, ledger, vault and profile", Object.values(remaining).every((value) => Number(value) === 0), remaining);
+
+  // Migration 15: revocation state that survives a device re-enrolling.
+  const deviceColumns = await rows<{ column_name: string; data_type: string; is_nullable: string }>(
+    "select column_name, data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name = 'vault_devices'",
+  );
+  const revokedColumn = deviceColumns.find((row) => row.column_name === "revoked_at");
+  check(
+    "devices store a nullable revocation time",
+    revokedColumn?.data_type === "timestamp with time zone" && revokedColumn?.is_nullable === "YES",
+    revokedColumn,
+  );
+  const activeIndex = await rows<{ indexname: string }>(
+    "select indexname from pg_indexes where schemaname = 'public' and tablename = 'vault_devices' and indexname = 'vault_devices_user_active_idx'",
+  );
+  check("the active-device index exists", activeIndex.length === 1, activeIndex);
+
+  const revokeUser = randomUUID();
+  await exec(
+    `insert into auth.users (id, email) values ('${revokeUser}', 'stage86-revoke@example.test');
+     insert into public.vault_devices (user_id, device_id, label, key_version)
+       values ('${revokeUser}', 'stage86-revoke-device', 'Synthetic device', 1);`,
+  );
+  await exec(
+    `update public.vault_devices set revoked_at = now() where user_id = '${revokeUser}' and device_id = 'stage86-revoke-device';`,
+  );
+  // The client re-registers on every unlock with an upsert that sets only the
+  // key version and last-seen time. It must not clear the revocation.
+  await exec(
+    `update public.vault_devices set key_version = 2, last_seen_at = now()
+       where user_id = '${revokeUser}' and device_id = 'stage86-revoke-device';`,
+  );
+  const afterReenrol = await one<{ revoked: boolean; version: number }>(
+    `select revoked_at is not null as revoked, key_version as version from public.vault_devices
+       where user_id = '${revokeUser}' and device_id = 'stage86-revoke-device'`,
+  );
+  check("a re-enrolment update cannot clear a revocation", afterReenrol.revoked === true && Number(afterReenrol.version) === 2, afterReenrol);
+  await exec(`delete from auth.users where id = '${revokeUser}';`);
+
+  await exec(
+    fs.readFileSync(
+      path.join(process.cwd(), "supabase", "rollback", "20261119000100_device_revocation.down.sql"),
+      "utf8",
+    ),
+  );
+  const afterRevocationDown = await rows<{ column_name: string }>(
+    "select column_name from information_schema.columns where table_schema = 'public' and table_name = 'vault_devices'",
+  );
+  check(
+    "the revocation rollback removes only the column and index",
+    !afterRevocationDown.some((row) => row.column_name === "revoked_at")
+      && afterRevocationDown.some((row) => row.column_name === "device_id"),
+    afterRevocationDown.map((row) => row.column_name),
+  );
 
   const downPath = path.join(
     process.cwd(),

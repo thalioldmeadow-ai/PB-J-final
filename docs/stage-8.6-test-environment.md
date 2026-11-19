@@ -92,7 +92,7 @@ production runtime. `stage86:check --db` additionally requires `SUPABASE_DB_URL`
 
 ### Sequence
 
-Apply in filename order, exactly as the repository sorts them. The chain has **14** files:
+Apply in filename order, exactly as the repository sorts them. The chain has **15** files:
 
 | # | Migration | Purpose | Rollback |
 | --- | --- | --- | --- |
@@ -110,6 +110,7 @@ Apply in filename order, exactly as the repository sorts them. The chain has **1
 | 12 | `20261110000300_revoke_maintain.sql` | Revoke PostgreSQL MAINTAIN. | `20261110000300_…down.sql` |
 | 13 | `20261117000100_personal_data_sync.sql` | Stage 8.5 sync support tables, constraints, grants and owner RLS. | `20261117000100_personal_data_sync.down.sql` |
 | 14 | `20261118000100_harden_privilege_defaults.sql` | Revokes the platform default-ACL grants from `anon`/`authenticated`, keeps only `is_admin()` user-callable, re-grants the service role explicitly, and makes the sync ledger append-only in the catalog. | `20261118000100_…down.sql` (unsafe: restores the escalation state) |
+| 15 | `20261119000100_device_revocation.sql` | Adds the nullable `vault_devices.revoked_at` and a partial index for the active-device list. Metadata only; no new grant or policy. | `20261119000100_device_revocation.down.sql` (drops the column and index only) |
 
 Migrations 1–8 intentionally have no mechanical down file because they create the data-bearing
 schema; restoring the verified dump is the rollback. Do not invent drop scripts for them.
@@ -187,12 +188,12 @@ npm run stage86:runner:test          # 50 checks: per-file transactions, abort, 
 npm run security:test                # existing full migration/RLS replay
 ```
 
-The Stage 8.6 test applies all 14 migrations to a fresh embedded schema, checks the composite keys,
+The Stage 8.6 test applies all 15 migrations to a fresh embedded schema, checks the composite keys,
 foreign-key delete rules, RLS, policy counts, grants, RLS on `vault_records`, synthetic insert/delete
 cascade, and the rollback.
 
 The hardening suite is the one that reproduces hosting: it installs Supabase's platform default ACLs
-before the chain, proves the leak exists at that point, then applies all 14 files and verifies the
+before the chain, proves the leak exists at that point, then applies all 15 files and verifies the
 full function matrix (anon none, `authenticated` = `is_admin` only, `service_role` = every function),
 the table matrix, sequence privileges, RLS owner isolation, the append-only ledger, the escalation
 denials, the legitimate service-role RPCs, the future-object defaults, the down file and a re-run.
@@ -281,7 +282,7 @@ STAGE86_CONFIRM_TARGET="https://bzexlprowonjnlofbetm.supabase.co" npm run stage8
 set -a; . ./.env.stage86-test; set +a   # stage86 values are exported; the CLI target stays explicit
 npx supabase migration list --remote="$SUPABASE_DB_URL"
 npx supabase db push --dry-run --remote="$SUPABASE_DB_URL"
-#    expect all 14 versions in both columns, then "Remote database is up to date."
+#    expect all 15 versions in both columns, then "Remote database is up to date."
 ```
 
 If step 2 stops, fix the cause and re-run the same command. It reads the history first and resumes at
@@ -407,11 +408,13 @@ tokens into reports.
 | 11 | Key rotation | Record the current key version; rotate using A's recovery key. Interrupt the browser after at least one record conversion, reopen, unlock and resume. | New version published; converted and old-version records remain readable; resume converts the rest; no duplicate revision for already-converted records; old wraps remain. |
 | 12 | Stale device | Keep A2 offline with an old snapshot; edit the same record in A1 and sync; bring A2 back. | A2 cannot overwrite the newer revision; conflict/tombstone behaviour preserves the newer value. |
 | 13 | Account export | Request `/api/auth/export` as A; inspect the file. | Own profile/wallet/subscription/records only; vault entries are ciphertext; no service key, anon key, password, JWT or plaintext synthetic phrase. |
-| 14 | Device revocation | Delete A's `vault_devices` row for one device and try that device again. | **Current limitation:** the device row disappears, but the shared DEK remains valid, so this is metadata removal, not cryptographic revocation. Record this as a known failure of full revocation; do not claim the device is cryptographically revoked. |
+| 14 | Device revocation | Enrol A1 and A2, sync both, then revoke A2 from A1 (Settings → Encrypted sync → Devices → Revoke, or `POST /api/sync/devices/<id>/revoke`). Keep a queued edit on A2 first. Then retry A2's pull, push, keyring read, keyring publish and a reload. | A2's pull, push and keyring calls return 403 `device_revoked`; its queued edit is retained, not discarded, and the error names the revocation; A2's cached ciphertext and in-memory DEK still decrypt what it already had (documented limitation); A1 keeps syncing, can rotate, and still decrypts every record. The device row remains with `revoked_at` set. |
 | 15 | Account deletion | Delete A through the app with typed confirmation; inspect the test database and the browser cache. | Auth user/profile/wallet/subscription and all A sync rows (records, wraps, devices, operations) are gone; B untouched; local encrypted sync cache cleared on A's device; subsequent A requests 401. |
 
 ### Additional checks
 
+- Run the catalog audit with `npm run stage86:rls`. `security:rls-catalog` loads `.env`, which holds
+  production values, so it audits production instead of the disposable project.
 - Signed-out `/api/sync/pull`, `/push`, `/keyring` return 401.
 - A foreign `Origin` mutation returns 403.
 - Keyring POST with `user_id`/`userId` in the body is rejected.
@@ -453,7 +456,11 @@ tokens into reports.
   production. Run `npx supabase unlink` before the session or keep the explicit URL in every command.
 - The optional encryption passphrase has no “add passphrase” UI, so the test plan can use the
   recovery-key route only unless that UI is added.
-- Device revocation is metadata/account deletion only; scenario 14 will document, not fix, the gap.
+- Device revocation is server-enforced per device id: pull, push and re-enrolment are refused after
+  revocation, but it cannot erase data or keys a device already downloaded, and it does not sign
+  that device out of the account. A revoked device that still holds the recovery key or an
+  unwrapped data key can enrol again under a **new** device id; only rotating the recovery key would
+  cut that off, and recovery-key replacement is not implemented.
 - Recovery-key replacement is not implemented.
 - The app has no automated browser harness in this repository, so scenarios 1–15 are manual; the
   local crypto/engine/migration/target suites are automated and run without a database.

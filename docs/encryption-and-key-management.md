@@ -51,12 +51,30 @@ two keys separate.
 - Status: the service and tests support this, and Settings can unlock with a passphrase, but there is
   no UI action to add one yet. Until that exists, ordinary users have only the recovery-key route.
 
-### Device records
+### Device records and revocation
 
-- `vault_devices` stores a random device id, a short label, key version and last-seen time.
-- It exists to show enrolment and to support future revocation. It contains no key and no IP address.
-- Revoking a device currently means deleting its row; because the DEK is shared, real revocation
-  requires key rotation plus re-encryption and is not claimed as complete here.
+- `vault_devices` stores a random device id, a short label, key version, last-seen time and
+  `revoked_at`. It contains no key, no content and no IP address.
+- Every sync request names its device in `x-pbj-device-id`. Pull and push require a live enrolment;
+  an unknown device is refused. The keyring read used by a brand-new device is allowed before
+  enrolment, but not after revocation.
+- Revoking sets `revoked_at` and keeps the row. It is enforced by the app server on every request,
+  so a revoked device cannot pull, push or re-enrol, and the client re-registering on unlock cannot
+  clear it. The keyring publish only writes label, key version and last-seen time, so an upsert
+  cannot blank the revocation.
+- Revocation never deletes records, key wraps or other devices, and it does not sign the device out of
+  the account.
+
+**What revocation guarantees:** after the server records it, that device id cannot retrieve new
+ciphertext, upload queued work or enrol again, even with a valid account session.
+
+**What it cannot guarantee:** the device keeps every ciphertext record and every key it already
+downloaded or unwrapped. It can still read them offline, and an unlocked device still holds the DEK
+in memory until it locks. A device holding the recovery key or an unwrapped DEK can enrol under a
+**new** device id, which the server would treat as a new device. Cutting that off cryptographically
+requires replacing the recovery key and re-wrapping under a secret the revoked device does not have;
+recovery-key replacement is not implemented. Rotation alone does not revoke: it re-wraps the new DEK
+under the same recovery key, so a device that holds that key can still open it.
 
 ## Setup, unlock and lock
 
