@@ -49,7 +49,29 @@ import {
   supabaseSessionAccessToken,
   verifySupabaseTokenHash,
   type SupabaseAccount,
+  appendSupabaseSessionCookie,
+  appleSignInEnabled,
+  clearAppleCookie,
+  finishAppleSignIn,
+  signInWithAppleIdToken,
+  startAppleSignIn,
+  supabaseAccountIsAdministrator,
+  type AppleSession,
 } from "./supabaseAuth";
+import {
+  appleNativeClientId,
+  appleRevocationConfigured,
+  appleWebClientId,
+  consumeRecoveryCode,
+  exchangeAppleAuthorizationCode,
+  generateRecoveryCodes,
+  recoveryCodeStatus,
+  recoveryCodesEnabled,
+  restoreRecoveryCode,
+  revokeAppleTokenForAccount,
+  storeAppleToken,
+  type AppleRevocationResult,
+} from "./accountRecovery";
 
 export interface AuthUser {
   id: string;
@@ -57,6 +79,7 @@ export interface AuthUser {
   name: string;
   createdAt: string;
   emailVerified?: boolean;
+  providers?: string[];
   account?: SupabaseAccount;
 }
 
@@ -597,6 +620,8 @@ router.get("/config", (_req: Request, res: Response) => {
     provider: supabase ? "supabase" : "password",
     emailVerification: supabase,
     sessionDays: SESSION_DAYS,
+    apple: appleSignInEnabled(),
+    recoveryCodes: recoveryCodesEnabled(),
   });
 });
 
@@ -788,6 +813,211 @@ router.post("/reset-password", async (req: Request, res: Response) => {
   }
 });
 
+// ------------------------------------------------------------ recovery codes
+
+const RECOVERY_FAILED =
+  "That email and recovery code do not match an unused code. Check both and try again.";
+
+router.post("/recover-with-code", async (req: Request, res: Response) => {
+  if (!recoveryCodesEnabled()) {
+    return res.status(503).json({ error: "Recovery codes are not configured.", code: "auth_not_configured" });
+  }
+  const email = typeof req.body?.email === "string" ? normaliseEmail(req.body.email) : "";
+  // Two limits: one per address from this network, and one per address from
+  // anywhere, so spreading guesses across IPs does not help.
+  const ipKey = `${clientIp(req)}:recover:${email}`;
+  const emailKey = `recover-any:${email}`;
+  if (isLimited(ipKey) || isLimited(emailKey)) {
+    return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
+  }
+  try {
+    const cleanEmail = validEmailInput(req.body?.email);
+    // Check the new password before a code is spent on it.
+    const password = validPasswordInput(req.body?.password);
+    if (req.body?.confirmPassword !== undefined && req.body.confirmPassword !== password) {
+      throw new AuthError("Those two passwords do not match.", 400, "password_mismatch");
+    }
+    const code = typeof req.body?.code === "string" ? req.body.code : "";
+    const match = await consumeRecoveryCode(cleanEmail, code);
+    if (!match) {
+      throw new AuthError(RECOVERY_FAILED, 401, "recovery_code_invalid");
+    }
+    try {
+      await setSupabasePassword(match.userId, password);
+    } catch (error) {
+      await restoreRecoveryCode(match.userId, match.codeHash);
+      throw error;
+    }
+    await revokeAllSupabaseSessions(match.userId, null);
+    clearLimit(ipKey);
+    clearLimit(emailKey);
+    let remaining: number | null = null;
+    try {
+      remaining = (await recoveryCodeStatus(match.userId)).remaining;
+    } catch {
+      remaining = null;
+    }
+    clearSupabaseCookies(res);
+    return res.json({
+      ok: true,
+      remaining,
+      message:
+        remaining === null
+          ? "Your account password was updated and every device was signed out. Sign in with it now."
+          : `Your account password was updated and every device was signed out. You have ${remaining} recovery code${remaining === 1 ? "" : "s"} left.`,
+    });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.get("/recovery-codes", requireAuth, async (req: Request, res: Response) => {
+  if (!recoveryCodesEnabled()) {
+    return res.json({ enabled: false, total: 0, remaining: 0, createdAt: null });
+  }
+  try {
+    const status = await recoveryCodeStatus(authUser(req)!.id);
+    return res.json({ enabled: true, ...status });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.post("/recovery-codes", requireAuth, async (req: Request, res: Response) => {
+  if (!recoveryCodesEnabled()) {
+    return res.status(503).json({ error: "Recovery codes are not configured.", code: "auth_not_configured" });
+  }
+  const user = authUser(req)!;
+  const key = `${clientIp(req)}:codes:${user.id}`;
+  if (isLimited(key)) {
+    return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
+  }
+  try {
+    // Recovery codes reset a password, so making them needs the password: a
+    // stolen session cookie alone cannot mint a way back into the account.
+    const currentPassword = typeof req.body?.currentPassword === "string" ? req.body.currentPassword : "";
+    if (!currentPassword) {
+      throw new AuthError("Enter your current password.", 400, "current_password_required");
+    }
+    try {
+      await loginSupabaseUser({ email: user.email, password: currentPassword });
+    } catch (error) {
+      if (error instanceof SupabaseAuthError && error.code === "invalid_credentials") {
+        throw new AuthError("That password is not correct.", 401, "invalid_credentials");
+      }
+      throw error;
+    }
+    if (await supabaseAccountIsAdministrator(user.id)) {
+      throw new AuthError(
+        "Administrator accounts recover through the administrator MFA recovery procedure, not recovery codes.",
+        409,
+        "administrator_account_protected",
+      );
+    }
+    const codes = await generateRecoveryCodes(user.id);
+    clearLimit(key);
+    return res.json({
+      ok: true,
+      codes,
+      message: "Save these codes now. Each one works once, and any earlier codes no longer work.",
+    });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+// --------------------------------------------------------- Sign in with Apple
+
+const appleFailure = (res: Response, reason: string) => {
+  clearAppleCookie(res);
+  return res.redirect(302, `/#/auth/apple?status=error&reason=${encodeURIComponent(reason)}`);
+};
+
+/** Keeps Apple's refresh token, when there is one, so account deletion can revoke it. */
+const rememberAppleToken = async (session: AppleSession, clientId: string): Promise<void> => {
+  if (session.appleRefreshToken && clientId && appleRevocationConfigured()) {
+    await storeAppleToken(session.user.id, clientId, session.appleRefreshToken);
+  }
+};
+
+router.get("/apple/start", (req: Request, res: Response) => {
+  if (!appleSignInEnabled()) return appleFailure(res, "apple_not_configured");
+  const key = `${clientIp(req)}:apple-start`;
+  if (isLimited(key)) return appleFailure(res, "rate_limited");
+  try {
+    return res.redirect(302, startAppleSignIn(req, res));
+  } catch {
+    return appleFailure(res, "apple_not_configured");
+  }
+});
+
+router.get("/apple/callback", async (req: Request, res: Response) => {
+  if (!appleSignInEnabled()) return appleFailure(res, "apple_not_configured");
+  const code = typeof req.query.code === "string" ? req.query.code : "";
+  if (req.query.error) {
+    // Closing Apple's sheet is a choice, not a failure worth alarming about.
+    const cancelled = /cancel|access_denied/i.test(String(req.query.error));
+    return appleFailure(res, cancelled ? "cancelled" : "apple_sign_in_failed");
+  }
+  if (code.length < 10 || code.length > 500) return appleFailure(res, "apple_sign_in_failed");
+  try {
+    const session = await finishAppleSignIn(req, code);
+    await rememberAppleToken(session, appleWebClientId());
+    clearAppleCookie(res);
+    appendSupabaseSessionCookie(res, session);
+    return res.redirect(302, "/#/auth/apple?status=success");
+  } catch (error) {
+    const reason =
+      error instanceof SupabaseAuthError && error.code === "apple_state_missing"
+        ? "expired"
+        : "apple_sign_in_failed";
+    return appleFailure(res, reason);
+  }
+});
+
+router.post("/apple/native", async (req: Request, res: Response) => {
+  if (!appleSignInEnabled()) {
+    return res.status(503).json({ error: "Sign in with Apple is not configured.", code: "auth_not_configured" });
+  }
+  const key = `${clientIp(req)}:apple-native`;
+  if (isLimited(key)) {
+    return res.status(429).json({ error: "Too many attempts. Try again later.", code: "rate_limited" });
+  }
+  try {
+    const idToken = typeof req.body?.idToken === "string" ? req.body.idToken : "";
+    const nonce = typeof req.body?.nonce === "string" ? req.body.nonce : "";
+    if (idToken.length < 20 || idToken.length > 8000 || nonce.length < 16 || nonce.length > 200) {
+      throw new AuthError("Sign in with Apple did not complete. Try again.", 400, "apple_sign_in_failed");
+    }
+    const session = await signInWithAppleIdToken({ idToken, nonce });
+    const authorizationCode =
+      typeof req.body?.authorizationCode === "string" ? req.body.authorizationCode : "";
+    if (authorizationCode && authorizationCode.length <= 500) {
+      const refreshToken = await exchangeAppleAuthorizationCode(authorizationCode);
+      if (refreshToken) session.appleRefreshToken = refreshToken;
+    }
+    await rememberAppleToken(session, appleNativeClientId());
+
+    // Apple shares the name only on the first authorisation, and only with the
+    // app. Keep it when the profile still carries the email-derived default.
+    const name = typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 80) : "";
+    let user = session.user;
+    if (name && user.name === (user.email.split("@")[0] || "").slice(0, 80)) {
+      try {
+        await renameSupabaseAccount(user.id, name);
+        user = { ...user, name };
+      } catch {
+        // The welcome step can still ask for a name.
+      }
+    }
+    clearLimit(key);
+    setSupabaseSessionCookie(res, { tokens: session.tokens, user });
+    return res.json({ user });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
 router.post("/logout", async (req: Request, res: Response) => {
   if (supabaseAuthConfigured()) {
     const accessToken = supabaseSessionAccessToken(req);
@@ -907,6 +1137,13 @@ router.delete("/account", requireAuth, async (req: Request, res: Response) => {
     // the body is ignored, so a request cannot name another account.
     let verified = false;
     let incomplete: SupabaseAuthError | null = null;
+    // Apple requires the Sign in with Apple token to be revoked on deletion.
+    // It must happen first: the stored token is deleted with the account.
+    // Administrator accounts are refused below, so they are never revoked.
+    let apple: AppleRevocationResult = "none";
+    if (!(await supabaseAccountIsAdministrator(user.id))) {
+      apple = await revokeAppleTokenForAccount(user.id);
+    }
     try {
       const outcome = await deleteSupabaseAccount(user.id);
       verified = outcome.verified;
@@ -926,6 +1163,7 @@ router.delete("/account", requireAuth, async (req: Request, res: Response) => {
     return res.json({
       ok: true,
       verified,
+      apple,
       message: verified
         ? "Your account and its server-side data were deleted."
         : "Your account was deleted, but this server could not confirm that every stored record was removed.",

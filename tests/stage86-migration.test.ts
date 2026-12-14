@@ -55,7 +55,7 @@ try {
   await exec(bootstrap);
   const migrationDir = path.join(process.cwd(), "supabase", "migrations");
   const migrations = fs.readdirSync(migrationDir).filter((name) => name.endsWith(".sql")).sort();
-  check("15 reviewed migrations are present", migrations.length === 15, migrations);
+  check("16 reviewed migrations are present", migrations.length === 16, migrations);
   for (const migration of migrations) {
     await exec(fs.readFileSync(path.join(migrationDir, migration), "utf8"));
   }

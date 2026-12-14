@@ -35,9 +35,9 @@ const emptySnapshot = (overrides: Partial<SchemaSnapshot> = {}): SchemaSnapshot 
 
 try {
   const { snapshot, files } = await replaySchema();
-  check("the full migration chain replays", files.length === 15, files.length);
+  check("the full migration chain replays", files.length === 16, files.length);
 
-  check("the replay has the 23 public tables", snapshot.tables.length === 23, snapshot.tables);
+  check("the replay has the 25 public tables", snapshot.tables.length === 25, snapshot.tables);
   check("the replay captures every column", snapshot.columns.length >= 150, snapshot.columns.length);
   check(
     "the replay captures foreign keys with delete rules",

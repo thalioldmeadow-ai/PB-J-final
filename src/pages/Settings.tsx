@@ -9,6 +9,7 @@ import { storage } from '../lib/storage';
 import { fetchAiStatus } from '../lib/ai';
 import { ServerAuthError } from '../lib/serverAuth';
 import SyncSettings from '../components/SyncSettings';
+import { RecoveryCodesPanel } from '../components/RecoveryCodes';
 import {
   MEMORY_KINDS,
   MemoryKind,
@@ -39,7 +40,10 @@ const Settings: React.FC = () => {
     exportData,
     signOutEverywhere,
     deleteAccountForever,
+    accountProviders,
   } = useAuth();
+  // Apple-only accounts have no account password to change or recover.
+  const hasPassword = accountProviders.length === 0 || accountProviders.includes('email');
   const [pwCurrent, setPwCurrent] = useState('');
   const [pwNew, setPwNew] = useState('');
   const [pwConfirm, setPwConfirm] = useState('');
@@ -744,6 +748,14 @@ const Settings: React.FC = () => {
             journal. Synced content is recoverable only with its recovery key or passphrase.
           </p>
 
+          {!hasPassword && (
+            <p className="border-t border-border pt-3 text-[10px] leading-relaxed text-muted-foreground">
+              You sign in with Apple, so this account has no password to change or recover. Your
+              journal password is separate and stays on this device.
+            </p>
+          )}
+
+          {hasPassword && (
           <form onSubmit={submitPasswordChange} className="border-t border-border pt-3 space-y-2">
             <h3 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
               Password
@@ -786,6 +798,9 @@ const Settings: React.FC = () => {
             {pwNotice && <p className="text-[10px] text-emerald-700">{pwNotice}</p>}
             {pwError && <p className="text-[10px] text-rose-600">{pwError}</p>}
           </form>
+          )}
+
+          {hasPassword && <RecoveryCodesPanel email={user?.email} />}
 
           <div className="border-t border-border pt-2 space-y-1">
             <Link to="/about" className="w-full flex items-center justify-between py-2 text-xs font-medium text-muted-foreground hover:text-foreground">

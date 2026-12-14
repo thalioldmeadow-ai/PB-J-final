@@ -110,6 +110,95 @@ this device are still encrypted with the old journal password. The sign-in flow 
 that mismatch and asks for the previous journal password instead of replacing or deleting
 the vault. Resetting the account password cannot recover a forgotten journal password.
 
+## Password reset with a recovery code (no email)
+
+Email reset depends on mail delivery. Recovery codes work without it.
+
+- **Codes:** ten single-use codes of 16 characters (`XXXX-XXXX-XXXX-XXXX`) from an
+  unambiguous 31-symbol alphabet (no 0/O, 1/I/L), about 79 bits each, made on the server with
+  `crypto.randomBytes`. Input is case-insensitive and ignores spaces and dashes.
+- **Storage:** migration 16 adds `public.auth_recovery_codes`. Only
+  `HMAC-SHA-256(code)` is stored, keyed by a value derived from the server secret
+  `AUTH_SECRETS_KEY`, so a copy of the table cannot be checked against guesses offline. The
+  table is server-only: RLS on, no policy, no grant to `anon` or `authenticated`. It cascades
+  from `auth.users`.
+- **Making codes:** `POST /api/auth/recovery-codes` requires the session and the current
+  password, so a stolen cookie cannot mint a way back in. A new set replaces the old one in
+  one transaction (`replace_recovery_codes`). `GET /api/auth/recovery-codes` returns only
+  counts. A new account is offered its codes right after its first sign-in; anyone can make
+  or replace them in Settings → Account → Recovery codes.
+- **Using a code:** `POST /api/auth/recover-with-code` takes email, code, new password and
+  confirmation. The new password is validated before a code is spent. `consume_recovery_code`
+  matches email and code and marks the code used in a single statement, so a code works once
+  even under concurrent requests. If Supabase then refuses the password, the code is put
+  back. On success every session is revoked. Wrong code, used code and unknown email all get
+  the same `401 recovery_code_invalid`.
+- **Limits:** 10 attempts per 15 minutes per address from one IP, and per address from any
+  IP. These counters are in memory, so a server restart resets them.
+- **Administrators** never match (`consume_recovery_code` excludes `admin_users`) and cannot
+  make codes; they use `npm run admin:mfa:recovery`, so a code cannot bypass MFA.
+- **Journal:** a code resets the account password only. The device's journal keeps its own
+  password, exactly as with the email reset above.
+
+## Sign in with Apple
+
+Offered when `APPLE_SIGN_IN_ENABLED=true` and Supabase Auth is on (`/api/auth/config`
+reports `apple: true`). The browser still never receives a Supabase or Apple token.
+
+**Web flow (Safari and a wrapped app).** `GET /api/auth/apple/start` creates a PKCE verifier,
+seals it into a 10-minute `serene_apple` cookie (`HttpOnly`, `SameSite=Lax` because the return
+from Apple is a cross-site navigation, `Path=/api/auth/apple`), and redirects to Supabase
+`/auth/v1/authorize?provider=apple` with the S256 challenge. Supabase returns to
+`/api/auth/apple/callback?code=…`; the server exchanges the code with `grant_type=pkce`, sets
+the normal `serene_session` cookie (still `SameSite=Strict`) and redirects to
+`/#/auth/apple?status=success`. A code is useless in a browser without the matching verifier,
+which also prevents login CSRF. Failures redirect with a generic reason.
+
+**Native flow (iOS app, later).** `POST /api/auth/apple/native` takes `{ idToken, nonce,
+authorizationCode?, name? }` from `ASAuthorizationAppleIDCredential`. Supabase verifies the
+token with `grant_type=id_token` and the raw nonce (Apple was given its SHA-256). Apple shares
+the person's name only on the first authorisation, so the route saves `name` when the profile
+still has the email-derived default.
+
+**Journal password.** Apple gives no password to derive the journal key from. After Apple
+sign-in on a device with no journal for that account, the app asks the person to choose a
+journal password (`pendingVault.mode = "create"`); on later visits it asks for that password
+(`"unlock"`). The journal is encrypted exactly as before. It cannot be recovered if forgotten.
+
+**Hide My Email.** The account email may be `@privaterelay.appleid.com`. Email reset is not
+useful for those accounts and Apple-only accounts have no password, so Settings hides
+Change password and Recovery codes for them.
+
+**Same email as a password account.** Supabase links identities that share a verified email,
+so signing in with Apple lands on the same profile and wallet.
+
+**Token revocation on deletion.** App Review guideline 5.1.1 and Apple TN3194 require revoking
+the Sign in with Apple token when an account is deleted. The server keeps Apple's refresh
+token in `public.auth_apple_tokens`, sealed with AES-256-GCM under a key derived from
+`AUTH_SECRETS_KEY` (server-only table, cascades on deletion). For the native flow the token
+comes from exchanging `authorizationCode` with Apple using the bundle ID; for the web flow it
+is stored when Supabase passes `provider_refresh_token`. `DELETE /api/auth/account` revokes it
+with `POST https://appleid.apple.com/auth/revoke` before deleting the account, and reports
+`apple: "revoked" | "none" | "failed" | "not_configured"`. An Apple outage does not block
+deletion. The client secret is a 5-minute ES256 JWT signed with the `.p8` key.
+
+**Owner setup.**
+
+1. Apple Developer: an App ID with Sign in with Apple, a Services ID for the web (with
+   `https://<project-ref>.supabase.co/auth/v1/callback` as its return URL), and a signing key
+   (`.p8`).
+2. Supabase → Authentication → Sign In / Providers → Apple: the Services ID (and the bundle ID
+   for native) and the generated client secret. **The secret expires after six months**; put a
+   reminder in the calendar, or Apple sign-in fails with `invalid_client`.
+3. Supabase → Authentication → URL Configuration: add `<APP_ORIGIN>/api/auth/apple/callback`.
+4. Render: `AUTH_SECRETS_KEY` (once; changing it invalidates every recovery code and stored
+   Apple token), `APPLE_SIGN_IN_ENABLED=true`, and for revocation `APPLE_TEAM_ID`,
+   `APPLE_KEY_ID`, `APPLE_PRIVATE_KEY`, `APPLE_SERVICES_ID`, `APPLE_BUNDLE_ID`.
+5. Apply migration 16 (disposable project first).
+
+Tests: `npm run auth:recovery:test` (routes, Supabase and Apple mocked at the HTTP boundary)
+and `npm run auth:recovery:sql:test` (migration 16 against embedded PostgreSQL).
+
 ## Account export, deletion and session revocation
 
 All three routes require the encrypted session cookie; a signed-out request gets `401`

@@ -75,6 +75,8 @@ export interface SupabaseUser {
   name: string;
   createdAt: string;
   emailVerified: boolean;
+  /** Sign-in methods on this identity, such as "email" and "apple". */
+  providers?: string[];
   account?: SupabaseAccount;
 }
 
@@ -96,6 +98,7 @@ interface SupabaseRawUser {
   confirmed_at?: unknown;
   created_at?: unknown;
   user_metadata?: unknown;
+  app_metadata?: unknown;
 }
 
 interface SupabaseRawSession {
@@ -118,6 +121,7 @@ interface SessionCookiePayload {
   accessToken: string;
   refreshToken: string;
   expiresAt: string;
+  providers?: string[];
 }
 
 interface RevocationStore {
@@ -135,7 +139,15 @@ interface ResetCookiePayload {
   expiresAt: string;
 }
 
-type SealedPayload = SessionCookiePayload | ResetCookiePayload;
+/** The PKCE verifier for one Sign in with Apple round trip. */
+interface AppleCookiePayload {
+  v: 1;
+  kind: "apple";
+  verifier: string;
+  expiresAt: string;
+}
+
+type SealedPayload = SessionCookiePayload | ResetCookiePayload | AppleCookiePayload;
 
 const env = (name: string): string => (process.env[name] || "").trim();
 
@@ -297,10 +309,23 @@ const isVerified = (user: SupabaseRawUser): boolean =>
   Boolean(user.email_confirmed_at || user.confirmed_at);
 
 const displayNameOf = (user: SupabaseRawUser): string => {
-  const value = metadataOf(user).display_name;
-  if (typeof value === "string" && value.trim()) return value.trim().slice(0, 80);
+  const metadata = metadataOf(user);
+  // Email sign-up stores display_name. Sign in with Apple gives the name only
+  // on the first authorisation, and Supabase keeps it as full_name or name.
+  for (const value of [metadata.display_name, metadata.full_name, metadata.name]) {
+    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 80);
+  }
   const email = emailOf(user);
   return (email.split("@")[0] || "Member").slice(0, 80);
+};
+
+const providersOf = (user: SupabaseRawUser): string[] => {
+  const app =
+    user.app_metadata && typeof user.app_metadata === "object"
+      ? (user.app_metadata as Record<string, unknown>)
+      : {};
+  const list = Array.isArray(app.providers) ? app.providers : app.provider ? [app.provider] : [];
+  return [...new Set(list.filter((value): value is string => typeof value === "string" && /^[a-z0-9_-]{1,40}$/.test(value)))];
 };
 
 const createdAtOf = (user: SupabaseRawUser): string => {
@@ -353,6 +378,7 @@ const userFromRaw = async (
     name: account?.profile.displayName || displayNameOf(raw),
     createdAt: account?.profile.createdAt || createdAtOf(raw),
     emailVerified: isVerified(raw),
+    providers: providersOf(raw),
     ...(account ? { account } : {}),
   };
 };
@@ -590,6 +616,14 @@ const open = (value: string | undefined): SealedPayload | null => {
       ) {
         return null;
       }
+    } else if (payload.kind === "apple") {
+      if (
+        typeof payload.verifier !== "string" ||
+        !/^[A-Za-z0-9_-]{43,128}$/.test(payload.verifier) ||
+        !(Date.parse(payload.expiresAt) > Date.now())
+      ) {
+        return null;
+      }
     } else if (
       payload.kind !== "reset" ||
       !isUuid(payload.userId) ||
@@ -627,6 +661,7 @@ const sessionPayload = (tokens: SupabaseTokens, user: SupabaseUser): SessionCook
   accessToken: tokens.accessToken,
   refreshToken: tokens.refreshToken,
   expiresAt: tokens.expiresAt,
+  ...(user.providers?.length ? { providers: user.providers } : {}),
 });
 
 let revocationCache: RevocationStore | null = null;
@@ -758,6 +793,7 @@ export const resolveSupabaseSession = async (
     name: payload.name,
     createdAt: payload.createdAt,
     emailVerified: true,
+    ...(Array.isArray(payload.providers) ? { providers: payload.providers } : {}),
   };
 
   const expiresAt = Date.parse(payload.expiresAt);
@@ -769,6 +805,7 @@ export const resolveSupabaseSession = async (
       payload.accessToken = tokens.accessToken;
       payload.refreshToken = tokens.refreshToken;
       payload.expiresAt = tokens.expiresAt;
+      if (user.providers?.length) payload.providers = user.providers;
       res.setHeader(
         "Set-Cookie",
         serializeCookie(SESSION_COOKIE, seal(payload), SESSION_DAYS * 86_400),
@@ -1262,4 +1299,127 @@ export const revokeAllSupabaseSessions = async (
 ): Promise<void> => {
   revokeSupabaseUser(userId, Date.now());
   if (accessToken) await logoutSupabase(accessToken, true);
+};
+
+// ------------------------------------------------------------ service access
+
+/** Service-role request for modules that own their own tables (recovery, Apple). */
+export const supabaseServiceRequest = (path: string, init: RequestInit = {}) =>
+  serviceRequest(path, init);
+
+export const isSupabaseUuid = isUuid;
+
+// -------------------------------------------------------- Sign in with Apple
+
+const APPLE_COOKIE = "serene_apple";
+const APPLE_COOKIE_PATH = "/api/auth/apple";
+const APPLE_SECONDS = 10 * 60;
+
+/**
+ * Apple sign-in is offered only when the owner has configured the Apple
+ * provider in Supabase and said so with APPLE_SIGN_IN_ENABLED=true. The app
+ * cannot read Supabase's provider settings with the keys it holds.
+ */
+export const appleSignInEnabled = (): boolean =>
+  supabaseAuthConfigured() && env("APPLE_SIGN_IN_ENABLED").toLowerCase() === "true";
+
+export const appleCallbackUrl = (req: Request): string => `${appOrigin(req)}/api/auth/apple/callback`;
+
+/**
+ * The return from Apple is a cross-site top-level navigation, so a Strict
+ * cookie would not be sent with it. The verifier cookie is Lax, short-lived,
+ * scoped to the Apple routes and sealed like the session cookie.
+ */
+const serializeAppleCookie = (value: string, maxAge: number): string =>
+  `${APPLE_COOKIE}=${value}; Path=${APPLE_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secureCookie()}`;
+
+export const clearAppleCookie = (res: ExpressResponse): void => {
+  res.append("Set-Cookie", serializeAppleCookie("", 0));
+};
+
+/**
+ * Starts the web flow. The PKCE verifier stays in a sealed cookie; only its
+ * SHA-256 challenge goes to Supabase. A code returned to a browser that does
+ * not hold the matching verifier cannot be exchanged, which also stops an
+ * attacker from signing a victim into the attacker's account.
+ */
+export const startAppleSignIn = (req: Request, res: ExpressResponse): string => {
+  const verifier = randomBytes(48).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const payload: AppleCookiePayload = {
+    v: 1,
+    kind: "apple",
+    verifier,
+    expiresAt: new Date(Date.now() + APPLE_SECONDS * 1000).toISOString(),
+  };
+  res.append("Set-Cookie", serializeAppleCookie(seal(payload), APPLE_SECONDS));
+  const params = new URLSearchParams({
+    provider: "apple",
+    redirect_to: appleCallbackUrl(req),
+    code_challenge: challenge,
+    code_challenge_method: "s256",
+    scopes: "name email",
+  });
+  return `${baseUrl()}/auth/v1/authorize?${params.toString()}`;
+};
+
+export interface AppleSession extends SupabaseSession {
+  /** Apple's own refresh token, when Supabase passes it on. Never sent to the browser. */
+  appleRefreshToken: string | null;
+}
+
+const appleSessionFrom = async (body: any): Promise<AppleSession> => {
+  const parsed = sessionFromRaw(body || {});
+  if (!parsed) {
+    throw new SupabaseAuthError("Sign in with Apple did not complete. Try again.", 401, "apple_sign_in_failed");
+  }
+  const user = await userForSession(parsed.tokens, parsed.rawUser);
+  const appleRefreshToken =
+    typeof body?.provider_refresh_token === "string" && body.provider_refresh_token
+      ? body.provider_refresh_token
+      : null;
+  return { tokens: parsed.tokens, user, appleRefreshToken };
+};
+
+/** Finishes the web flow with the code Supabase returned and the cookie's verifier. */
+export const finishAppleSignIn = async (req: Request, code: string): Promise<AppleSession> => {
+  const payload = open(cookieValue(req, APPLE_COOKIE));
+  if (!payload || payload.kind !== "apple") {
+    throw new SupabaseAuthError("That sign-in attempt expired. Start again.", 401, "apple_state_missing");
+  }
+  const response = await call("/auth/v1/token?grant_type=pkce", {
+    method: "POST",
+    body: JSON.stringify({ auth_code: code, code_verifier: payload.verifier }),
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new SupabaseAuthError("Sign in with Apple did not complete. Try again.", 401, "apple_sign_in_failed");
+  }
+  return appleSessionFrom(response.body);
+};
+
+/**
+ * Native iOS flow: the app gets an identity token from AuthenticationServices
+ * (requested with the SHA-256 of `nonce`) and the server exchanges it. Supabase
+ * checks Apple's signature, the audience and the nonce.
+ */
+export const signInWithAppleIdToken = async (input: {
+  idToken: string;
+  nonce: string;
+}): Promise<AppleSession> => {
+  const response = await call("/auth/v1/token?grant_type=id_token", {
+    method: "POST",
+    body: JSON.stringify({ provider: "apple", id_token: input.idToken, nonce: input.nonce }),
+  });
+  if (response.status < 200 || response.status >= 300) {
+    throw new SupabaseAuthError("Sign in with Apple did not complete. Try again.", 401, "apple_sign_in_failed");
+  }
+  return appleSessionFrom(response.body);
+};
+
+/** Sets the session cookie without overwriting another cookie on the same response. */
+export const appendSupabaseSessionCookie = (res: ExpressResponse, session: SupabaseSession): void => {
+  res.append(
+    "Set-Cookie",
+    serializeCookie(SESSION_COOKIE, seal(sessionPayload(session.tokens, session.user)), SESSION_DAYS * 86_400),
+  );
 };
