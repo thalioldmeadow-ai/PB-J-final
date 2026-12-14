@@ -26,6 +26,8 @@ const EXPECTED = [
   "20261110000300_revoke_maintain.sql",
   "20261117000100_personal_data_sync.sql",
   "20261118000100_harden_privilege_defaults.sql",
+  "20261119000100_device_revocation.sql",
+  "20261214000100_account_recovery.sql",
 ];
 const NEW_TABLES = ["vault_key_wraps", "vault_devices", "vault_sync_operations"];
 const SYNC_MIGRATION = "20261117000100_personal_data_sync.sql";
@@ -102,9 +104,12 @@ const hardeningSql = hardening?.sql || "";
 const hardeningCode = hardeningSql.replace(/--[^\n]*/g, "");
 
 check("the privilege-hardening migration is present", Boolean(hardening));
+// Later migrations cannot rely on the hardening's blanket revokes, so each
+// one is reviewed by name and must revoke its own functions (checked below).
+const AFTER_HARDENING = ["20261119000100_device_revocation.sql", "20261214000100_account_recovery.sql"];
 check(
-  "the privilege-hardening migration is the last file",
-  EXPECTED.indexOf(HARDENING_MIGRATION) === EXPECTED.length - 1,
+  "only reviewed migrations follow the privilege hardening",
+  JSON.stringify(EXPECTED.slice(EXPECTED.indexOf(HARDENING_MIGRATION) + 1)) === JSON.stringify(AFTER_HARDENING),
   EXPECTED,
 );
 check("the hardening migration is privilege-only", !/create\s+(table|function|policy|trigger|sequence)/i.test(hardeningSql));

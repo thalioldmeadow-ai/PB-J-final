@@ -105,11 +105,15 @@ try {
   await exec(platformDefaults);
 
   const migrations = fs.readdirSync(MIGRATION_DIR).filter((name) => name.endsWith(".sql")).sort();
-  check("15 migrations are present", migrations.length === 15, migrations);
+  check("16 migrations are present", migrations.length === 16, migrations);
   check("the privilege-hardening migration is present", migrations.includes(HARDENING), HARDENING);
   check(
-    "only metadata changes follow the privilege hardening",
-    migrations.slice(migrations.indexOf(HARDENING) + 1).every((name) => name.includes("device_revocation")),
+    "only reviewed migrations follow the privilege hardening",
+    // Device revocation is metadata only; account recovery adds two
+    // server-only tables and two service-role functions with explicit revokes.
+    migrations
+      .slice(migrations.indexOf(HARDENING) + 1)
+      .every((name) => name.includes("device_revocation") || name.includes("account_recovery")),
     migrations.slice(migrations.indexOf(HARDENING) + 1),
   );
 
@@ -142,7 +146,7 @@ try {
   for (const migration of migrations.slice(migrations.indexOf(HARDENING))) {
     await exec(fs.readFileSync(path.join(MIGRATION_DIR, migration), "utf8"));
   }
-  check("all 15 migrations apply to a fresh schema with Supabase defaults", true);
+  check("all 16 migrations apply to a fresh schema with Supabase defaults", true);
 
   // ----------------------------------------------------- function matrix
   const functions = await rows<{
@@ -205,6 +209,10 @@ try {
     "select * from public.is_admin_for(gen_random_uuid())",
     "select * from public.admin_financial_overview()",
     "select * from public.admin_supabase_overview()",
+    "select * from public.replace_recovery_codes(gen_random_uuid(), array[]::text[])",
+    "select * from public.consume_recovery_code('a@example.test', repeat('a', 64))",
+    "select * from public.auth_recovery_codes",
+    "select * from public.auth_apple_tokens",
   ];
   for (const statement of escalation) {
     const fnName = /public\.(\w+)/.exec(statement)?.[1] || statement;
@@ -239,7 +247,13 @@ try {
     vault_sync_operations: "INSERT",
   };
   // Two server-only tables were stripped of every API-role grant in migration 6.
-  const noGrantTables = new Set(["ai_spend_rejections", "legacy_credit_imports"]);
+  // Migration 16's recovery-code and Apple-token tables are server-only too.
+  const noGrantTables = new Set([
+    "ai_spend_rejections",
+    "legacy_credit_imports",
+    "auth_recovery_codes",
+    "auth_apple_tokens",
+  ]);
   const expectedAuthenticated = Object.fromEntries(
     tables
       .filter((table) => !noGrantTables.has(table.relname))

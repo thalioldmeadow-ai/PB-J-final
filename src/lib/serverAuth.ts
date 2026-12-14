@@ -38,6 +38,8 @@ export interface ServerUser {
   name: string;
   createdAt: string;
   emailVerified?: boolean;
+  /** Sign-in methods on this account, such as "email" and "apple". */
+  providers?: string[];
   account?: ServerAccountSummary;
 }
 
@@ -46,6 +48,10 @@ export interface AuthConfig {
   configured: boolean;
   emailVerification: boolean;
   sessionDays: number;
+  /** Sign in with Apple is configured on the server. */
+  apple: boolean;
+  /** Recovery codes (password reset without email) are configured. */
+  recoveryCodes: boolean;
 }
 
 export type RegisterResult =
@@ -97,10 +103,19 @@ export const serverAuthConfig = async (): Promise<AuthConfig> => {
       configured: body.configured !== false,
       emailVerification: body.emailVerification === true,
       sessionDays: Number(body.sessionDays) || 30,
+      apple: body.apple === true,
+      recoveryCodes: body.recoveryCodes === true,
     };
   } catch {
     // If the config route is unavailable, the sign-in request will fail too.
-    return { provider: 'password', configured: false, emailVerification: false, sessionDays: 30 };
+    return {
+      provider: 'password',
+      configured: false,
+      emailVerification: false,
+      sessionDays: 30,
+      apple: false,
+      recoveryCodes: false,
+    };
   }
 };
 
@@ -280,4 +295,53 @@ export const serverLogout = async (): Promise<void> => {
   } catch {
     // The local vault is locked regardless of whether the network call succeeds.
   }
+};
+
+// ------------------------------------------------------------ recovery codes
+
+export interface RecoveryCodeStatus {
+  enabled: boolean;
+  total: number;
+  remaining: number;
+  createdAt: string | null;
+}
+
+export const serverRecoveryCodeStatus = async (): Promise<RecoveryCodeStatus> => {
+  const body = await request<Partial<RecoveryCodeStatus>>('/api/auth/recovery-codes');
+  return {
+    enabled: body.enabled === true,
+    total: Number(body.total) || 0,
+    remaining: Number(body.remaining) || 0,
+    createdAt: typeof body.createdAt === 'string' ? body.createdAt : null,
+  };
+};
+
+/** Makes a new set of ten codes. Any earlier codes stop working. */
+export const serverGenerateRecoveryCodes = async (currentPassword: string): Promise<string[]> => {
+  const body = await request<{ codes?: string[] }>('/api/auth/recovery-codes', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword }),
+  });
+  if (!Array.isArray(body.codes) || body.codes.length === 0) {
+    throw new ServerAuthError('Recovery codes could not be created.', 'auth_bad_response', 502);
+  }
+  return body.codes;
+};
+
+export const serverRecoverWithCode = async (
+  email: string,
+  code: string,
+  password: string,
+  confirmPassword: string,
+): Promise<string> => {
+  const body = await request<{ message?: string }>('/api/auth/recover-with-code', {
+    method: 'POST',
+    body: JSON.stringify({ email, code, password, confirmPassword }),
+  });
+  return body.message || 'Your account password was updated. Sign in with it now.';
+};
+
+/** Sign in with Apple is a full-page redirect through the app's own server. */
+export const startAppleSignIn = (): void => {
+  window.location.assign('/api/auth/apple/start');
 };

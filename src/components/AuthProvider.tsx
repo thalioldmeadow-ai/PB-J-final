@@ -35,9 +35,18 @@ import {
   serverSignOutEverywhere,
 } from '../lib/serverAuth';
 
-interface PendingVault {
+/**
+ * A verified account whose journal on this device is not open yet.
+ *
+ * - `reset`: the account password changed, and the journal still uses the old one.
+ * - `unlock`: an Apple sign-in; this device already has a journal for the account.
+ * - `create`: an Apple sign-in on a device with no journal for the account yet.
+ *   Apple gives no password, so the person chooses a journal password here.
+ */
+export interface PendingVault {
   email: string;
   server: ServerUser;
+  mode: 'reset' | 'unlock' | 'create';
 }
 
 interface AuthContextType {
@@ -46,6 +55,10 @@ interface AuthContextType {
   hasAccounts: boolean;
   provider: AuthConfig['provider'];
   pendingVault: PendingVault | null;
+  /** Sign in with Apple and recovery codes are configured on the server. */
+  features: { apple: boolean; recoveryCodes: boolean };
+  /** Sign-in methods of the signed-in account, such as "email" and "apple". */
+  accountProviders: string[];
   signUp: (
     name: string,
     email: string,
@@ -53,7 +66,7 @@ interface AuthContextType {
     acceptedTerms: boolean,
   ) => Promise<{ verificationRequired: boolean; email?: string }>;
   signIn: (email: string, password: string) => Promise<void>;
-  unlockPendingVault: (password: string) => Promise<void>;
+  unlockPendingVault: (password: string, confirmPassword?: string) => Promise<void>;
   cancelPendingVault: () => void;
   signOut: () => Promise<void>;
   rename: (name: string) => void;
@@ -75,6 +88,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [hasAccounts, setHasAccounts] = useState(false);
   const [provider, setProvider] = useState<AuthConfig['provider']>('password');
   const [pendingVault, setPendingVault] = useState<PendingVault | null>(null);
+  const [features, setFeatures] = useState({ apple: false, recoveryCodes: false });
+  const [accountProviders, setAccountProviders] = useState<string[]>([]);
 
   const finish = useCallback(
     async (account: LocalAccount, key: CryptoKey, server: ServerUser) => {
@@ -96,6 +111,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // A blocked localStorage only repeats the welcome flow.
       }
       setUser(toPublicUser(account, server));
+      setAccountProviders(Array.isArray(server.providers) ? server.providers : []);
       setHasAccounts(listAccounts().length > 0);
       setPendingVault(null);
       // The wallet is created on the server only after a verified session.
@@ -117,9 +133,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setHasAccounts(listAccounts().length > 0);
       try {
         const config = await serverAuthConfig();
-        if (!cancelled) setProvider(config.provider);
+        if (!cancelled) {
+          setProvider(config.provider);
+          setFeatures({ apple: config.apple, recoveryCodes: config.recoveryCodes });
+        }
         const session = await restoreSession();
-        if (!session) return;
+        if (!session) {
+          // An Apple account has a server session but no password to derive
+          // the journal key from, so the journal is opened with its own
+          // password here: after the Apple redirect, and after a reload.
+          if (config.apple) {
+            const server = await serverMe();
+            if (server && server.providers?.includes('apple') && !cancelled) {
+              const email = normaliseEmail(server.email);
+              const exists = listAccounts().some((account) => account.email === email);
+              setPendingVault({ email, server, mode: exists ? 'unlock' : 'create' });
+            }
+          }
+          return;
+        }
         const server = await serverMe();
         if (!server) {
           // The server session expired or the account store is unavailable.
@@ -186,7 +218,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // The Supabase password was changed, but this device's journal is
             // still encrypted with the password it had before. Never replace or
             // delete that vault: ask for the old journal password explicitly.
-            setPendingVault({ email: normaliseEmail(email), server });
+            setPendingVault({ email: normaliseEmail(email), server, mode: 'reset' });
             throw new ServerAuthError(
               'Your account password is correct, but this device’s journal is still locked with your previous journal password. Enter that password to unlock it.',
               'vault_unlock_required',
@@ -247,15 +279,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const unlockPendingVault = useCallback(
-    async (password: string) => {
+    async (password: string, confirmPassword?: string) => {
       if (!pendingVault) return;
+      if (pendingVault.mode === 'create') {
+        if (password.length < 8) {
+          throw new Error('Use a journal password of at least 8 characters.');
+        }
+        if (confirmPassword !== undefined && confirmPassword !== password) {
+          throw new Error('Those two passwords do not match.');
+        }
+        // Never replace a journal that appeared since the prompt was shown.
+        if (listAccounts().some((account) => account.email === pendingVault.email)) {
+          setPendingVault({ ...pendingVault, mode: 'unlock' });
+          throw new Error('This device already has a journal for this account. Enter its password.');
+        }
+        const created = await createAccount(pendingVault.server.name, pendingVault.email, password);
+        await finish(created.account, created.key, pendingVault.server);
+        return;
+      }
       const local = await localSignIn(pendingVault.email, password);
       await finish(local.account, local.key, pendingVault.server);
     },
     [finish, pendingVault],
   );
 
-  const cancelPendingVault = useCallback(() => setPendingVault(null), []);
+  const cancelPendingVault = useCallback(() => {
+    // An Apple session has no other way out of the journal prompt: end it, so
+    // "use a different account" really does sign out.
+    if (pendingVault && pendingVault.mode !== 'reset') void serverLogout();
+    setPendingVault(null);
+  }, [pendingVault]);
 
   const signOut = useCallback(async () => {
     await serverLogout();
@@ -264,6 +317,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearSession();
     setUser(null);
     setPendingVault(null);
+    setAccountProviders([]);
   }, []);
 
   const rename = useCallback(
@@ -365,6 +419,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         hasAccounts,
         provider,
         pendingVault,
+        features,
+        accountProviders,
         signUp,
         signIn,
         unlockPendingVault,

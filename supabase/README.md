@@ -27,6 +27,12 @@ Apply in filename order:
 12. `migrations/20261110000300_revoke_maintain.sql` — **applied 14 Nov 2026**
 13. `migrations/20261117000100_personal_data_sync.sql` — **prepared, not applied**
 14. `migrations/20261118000100_harden_privilege_defaults.sql` — **prepared, not applied**
+15. `migrations/20261119000100_device_revocation.sql`
+16. `migrations/20261214000100_account_recovery.sql` — **prepared, not applied**. Adds the
+    server-only `auth_recovery_codes` and `auth_apple_tokens` tables and the service-role
+    functions `replace_recovery_codes` and `consume_recovery_code`. Rollback:
+    `rollback/20261214000100_account_recovery.down.sql`. Apply to the disposable project
+    first, then production, only with the owner's approval.
 
 With the Supabase CLI linked to a project (the CLI may prompt for the database password):
 

@@ -100,7 +100,7 @@ try {
   for (const migration of migrations) {
     await exec(fs.readFileSync(path.join(migrationDir, migration), "utf8"));
   }
-  check("all migration files apply", migrations.length === 15, migrations);
+  check("all migration files apply", migrations.length === 16, migrations);
 
   const userA = await createUser("Alice");
   const userB = await createUser("Bob");
@@ -350,7 +350,7 @@ try {
   );
   check(
     "RLS is enabled on every public table",
-    rls.length === 23 &&
+    rls.length === 25 &&
       rls.every((row) => row.relrowsecurity) &&
       ["vault_key_wraps", "vault_devices", "vault_sync_operations"].every((name) =>
         rls.some((row) => row.relname === name),

@@ -29,6 +29,8 @@
     "billing:test": "tsx tests/billing-revenuecat.test.ts",
     "auth:test": "tsx tests/auth.test.ts",
     "auth:supabase:test": "tsx tests/auth-supabase.test.ts",
+    "auth:recovery:test": "tsx tests/auth-recovery-apple.test.ts",
+    "auth:recovery:sql:test": "tsx tests/account-recovery-sql.test.ts",
     "security:test": "tsx tests/security-admin.test.ts && tsx tests/security-rls.test.ts",
     "proxy:test": "tsx tests/proxy-trust.test.ts",
     "config:test": "tsx tests/production-config.test.ts",

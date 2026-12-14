@@ -109,6 +109,8 @@ const SENSITIVE_ROUTINES = [
   "import_legacy_wallet",
   "record_admin_audit",
   "is_admin_for",
+  "replace_recovery_codes",
+  "consume_recovery_code",
 ];
 
 // ---------------------------------------------------------- connection

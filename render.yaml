@@ -58,6 +58,11 @@ services:
         sync: false
       - key: VITE_SUPABASE_ANON_KEY
         sync: false
+      # Recovery codes and Apple token sealing. Generate once, keep forever.
+      - key: AUTH_SECRETS_KEY
+        sync: false
+      # Sign in with Apple (optional): APPLE_SIGN_IN_ENABLED, APPLE_TEAM_ID,
+      # APPLE_KEY_ID, APPLE_PRIVATE_KEY, APPLE_SERVICES_ID, APPLE_BUNDLE_ID.
       # Optional, only if the corresponding features are enabled:
       # FREEBUFF_API_KEY, FREEBUFF_MODEL, OPENAI_API_KEY, HUGGINGFACE_API_KEY,
       # HF_MODEL, REVENUECAT_SECRET_KEY, REVENUECAT_WEBHOOK_AUTH,
