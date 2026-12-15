@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Send, Lightbulb, User, Bot, ChevronLeft, Loader2, ArrowUpRight, Undo2, ListTodo, Utensils, Dumbbell, Wallet, BookOpen, Paperclip, Play, X } from '../components/icons';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import { cn, compressImage } from '../lib/utils';
 import VoiceButton from '../components/VoiceButton';
@@ -301,6 +301,15 @@ const AICoach: React.FC = () => {
       cancelled = true;
     };
   }, [user?.uid]);
+
+  // The Home Screen capture widget opens this screen with ?capture=1: put the
+  // cursor straight into the capture box.
+  const [searchParams, setSearchParams] = useSearchParams();
+  useEffect(() => {
+    if (searchParams.get('capture') !== '1' || booting) return;
+    setSearchParams({}, { replace: true });
+    window.setTimeout(() => inputRef.current?.focus(), 50);
+  }, [searchParams, booting]);
 
   useEffect(() => {
     if (scrollRef.current) {

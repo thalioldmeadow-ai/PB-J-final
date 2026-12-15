@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { Play, Plus, X, SkipForward, SkipBack, Pause, Clock, Trash2, Check, RefreshCw, Lightbulb, GripVertical, Flame } from '../components/icons';
@@ -10,10 +10,12 @@ import { Goal, Routine, RoutineStep } from '../types';
 import AiAssist from '../components/AiAssist';
 import { loadHabitFacts } from '../lib/aiFacts';
 import confetti from 'canvas-confetti';
+import { completedStepIdsFor, routineDayKey, type RoutineDayProgress } from '../lib/routineProgress';
+import { saveRoutineStep } from '../lib/routineProgressStore';
 
 const DING_SOUND_URL = 'https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3';
 
-const todayKey = () => new Date().toISOString().split('T')[0];
+const todayKey = () => routineDayKey();
 const yesterdayKey = () => new Date(Date.now() - 86400000).toISOString().split('T')[0];
 
 /** Current streak, ignoring runs that were broken by a missed day. */
@@ -33,6 +35,9 @@ const Routines: React.FC = () => {
   const [timeLeft, setTimeLeft] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [steps, setSteps] = useState<RoutineStep[]>([]);
+  // Today's ticks are saved, so the Home Screen widget and this screen agree.
+  const [progress, setProgress] = useState<RoutineDayProgress[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [dragId, setDragId] = useState<string | null>(null);
 
   const dragRef = useRef<{ id: string; startIndex: number; startY: number; stepSize: number } | null>(null);
@@ -49,9 +54,14 @@ const Routines: React.FC = () => {
       setGoals(data as Goal[]);
     });
 
+    const unsubProgress = storage.subscribe(storage.key.ROUTINE_PROGRESS, (data) => {
+      setProgress(data as RoutineDayProgress[]);
+    });
+
     return () => {
       unsub();
       unsubGoals();
+      unsubProgress();
     };
   }, []);
 
@@ -106,7 +116,7 @@ const Routines: React.FC = () => {
         setSteps(prev => prev.map(s => s.id === finishedId ? { ...s, completed: true } : s));
         setIsPaused(true);
         triggerCelebration();
-        void recordStreak(activeRoutine.id);
+        void saveRoutineStep(activeRoutine.id, todayKey(), finishedId, true);
       }
     }
     return () => clearInterval(interval);
@@ -114,13 +124,26 @@ const Routines: React.FC = () => {
 
   const startRoutine = (routine: Routine) => {
     if (!routine.steps || routine.steps.length === 0) return;
-    const initialSteps = routine.steps.map(s => ({ ...s, completed: false }));
+    // Steps already ticked today (here or on the widget) stay ticked.
+    const doneToday = new Set(completedStepIdsFor(progress, routine.id, todayKey()));
+    const initialSteps = routine.steps.map(s => ({ ...s, completed: doneToday.has(s.id) }));
+    const firstOpen = initialSteps.find(s => !s.completed) || initialSteps[0];
     setActiveRoutine(routine);
     setSteps(initialSteps);
-    setActiveStepId(initialSteps[0].id);
-    setTimeLeft(initialSteps[0].duration || 0);
+    setActiveStepId(firstOpen.id);
+    setTimeLeft(firstOpen.duration || 0);
     setIsPaused(false);
   };
+
+  // The Home Screen routine widget opens this screen with ?routine=<id>.
+  useEffect(() => {
+    const wanted = searchParams.get('routine');
+    if (!wanted || activeRoutine) return;
+    const routine = routines.find(r => r.id === wanted);
+    if (!routine) return;
+    setSearchParams({}, { replace: true });
+    startRoutine(routine);
+  }, [searchParams, routines, activeRoutine]);
 
   const closeRoutine = () => {
     setActiveRoutine(null);
@@ -171,6 +194,8 @@ const Routines: React.FC = () => {
     const wasCompleted = steps[idx].completed;
     const newSteps = steps.map(s => s.id === id ? { ...s, completed: !wasCompleted } : s);
     setSteps(newSteps);
+    // Saving the tick also records (or, when unticked, puts back) the streak.
+    if (activeRoutine) void saveRoutineStep(activeRoutine.id, todayKey(), id, !wasCompleted);
 
     if (!wasCompleted) {
       // If we completed the current active step, move to next
@@ -187,7 +212,6 @@ const Routines: React.FC = () => {
       if (newSteps.every(s => s.completed)) {
         setIsPaused(true);
         triggerCelebration();
-        if (activeRoutine) void recordStreak(activeRoutine.id);
       } else {
         playDing();
       }
@@ -547,6 +571,12 @@ const Routines: React.FC = () => {
                   idx % 4 === 0 ? "text-moss-foreground" : idx % 4 === 1 ? "text-rose-foreground" : idx % 4 === 2 ? "text-sky-foreground" : "text-lavender-foreground"
                 )}>{routine.type}</span>
                 <h3 className="text-lg font-semibold tracking-tight truncate">{routine.name}</h3>
+                {(() => {
+                  const doneToday = completedStepIdsFor(progress, routine.id, todayKey()).length;
+                  return doneToday > 0 && routine.steps.length > 0 ? (
+                    <p className="text-[10px] text-muted-foreground tabular-nums">{doneToday} of {routine.steps.length} done today</p>
+                  ) : null;
+                })()}
                 {routine.streakEnabled && (
                   <span className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-primary">
                     <Flame className="w-3 h-3" />

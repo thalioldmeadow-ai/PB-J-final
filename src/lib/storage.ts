@@ -44,6 +44,8 @@ const STORAGE_KEYS = {
   HYDRATION: 'serene_hydration',
   SHOPPING_LIST: 'serene_shopping_list',
   HEALTH_SETTINGS: 'serene_health_settings',
+  // Which routine steps are ticked each day, shared with the Home Screen widget.
+  ROUTINE_PROGRESS: 'serene_routine_progress',
 };
 
 class StorageService {
@@ -54,6 +56,15 @@ class StorageService {
 
   get isUnlocked(): boolean {
     return this.cryptoKey !== null && this.accountId !== null;
+  }
+
+  /** The unlocked local account's id, or null while locked. */
+  get currentAccount(): string | null {
+    return this.isUnlocked ? this.accountId : null;
+  }
+
+  private announce(name: 'serene-vault-unlocked' | 'serene-vault-locked'): void {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(name));
   }
 
   private vaultKey(key: string): string {
@@ -104,6 +115,9 @@ class StorageService {
     for (const dataKey of Object.values(STORAGE_KEYS)) {
       if (!this.cache.has(dataKey)) this.cache.set(dataKey, []);
     }
+
+    // The Home Screen widgets listen for this to refresh their copy.
+    this.announce('serene-vault-unlocked');
   }
 
   lock(): void {
@@ -111,6 +125,8 @@ class StorageService {
     this.cryptoKey = null;
     this.accountId = null;
     this.writes.clear();
+    // The Home Screen widgets clear their copy when the vault locks.
+    this.announce('serene-vault-locked');
   }
 
   /**
