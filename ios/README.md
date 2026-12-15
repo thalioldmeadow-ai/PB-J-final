@@ -31,14 +31,14 @@ You need Xcode 16 or later (Xcode 26 recommended), Node 24 or later, and an Appl
 ```bash
 cd ~/dev/PB-J-final
 npm install
-npm run dev                      # the PB&J server, on http://localhost:3100
+npm run dev                      # the PB&J server: http://localhost:3000, or the PORT in your .env
 ```
 
 In a second Terminal window:
 
 ```bash
 cd ~/dev/PB-J-final
-CAP_SERVER_URL=http://localhost:3100 npm run ios:sync
+CAP_SERVER_URL=http://localhost:3000 npm run ios:sync   # use the same port as npm run dev
 npm run ios:open                 # opens Xcode
 ```
 
@@ -53,7 +53,7 @@ In Xcode:
    (Cmd+Shift+H), long-press the background, tap **Edit › Add Widget**, and search for PB&J.
 
 For a real iPhone, use your Mac's network address instead of localhost, for example
-`CAP_SERVER_URL=http://192.168.1.20:3100 npm run ios:sync`, and keep the phone on the same Wi-Fi.
+`CAP_SERVER_URL=http://192.168.1.20:3000 npm run ios:sync`, and keep the phone on the same Wi-Fi.
 Release builds must use the production `https://` address.
 
 ## Changing the bundle ID

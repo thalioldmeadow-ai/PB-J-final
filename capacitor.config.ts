@@ -7,15 +7,17 @@ import type { CapacitorConfig } from '@capacitor/cli';
  * The shell loads the app from the PB&J server rather than from bundled files,
  * because sign-in and the API use same-origin, HttpOnly cookies. Set
  * CAP_SERVER_URL to the server the phone should use before `npx cap sync ios`:
- *   - Simulator on the same Mac: http://localhost:3100 (the default here)
- *   - A real iPhone in development: http://<your Mac's LAN IP>:3100
+ *   - Simulator on the same Mac: http://localhost:<PORT>. The default follows
+ *     PORT the same way the server does (3000 unless PORT is set), so run
+ *     `PORT=3100 npm run ios:sync` when your .env sets PORT=3100.
+ *   - A real iPhone in development: http://<your Mac's LAN IP>:<PORT>
  *   - Release builds: the production https:// origin (APP_ORIGIN)
  *
  * Bundle ID and App Group: change APP_ID here and in Xcode together. The App
  * Group used by the widgets is `group.<APP_ID>`; see ios/README.md.
  */
 const APP_ID = 'com.planbelievejournal.app';
-const serverUrl = process.env.CAP_SERVER_URL || 'http://localhost:3100';
+const serverUrl = process.env.CAP_SERVER_URL || `http://localhost:${Number(process.env.PORT) || 3000}`;
 
 const config: CapacitorConfig = {
   appId: APP_ID,
