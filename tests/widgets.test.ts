@@ -11,6 +11,8 @@ import { buildWidgetSnapshot, cycleStatus, formatMoney, parseWidgetActions, QUIC
 import { applyChallengeAction, applyCycleAction, applyMoodAction } from "../src/widgets/apply";
 import { CHALLENGES } from "../src/constants";
 import { widgetLinkToRoute } from "../src/widgets/links";
+import { widgetPalette } from "../src/widgets/theme";
+import { readFileSync } from "node:fs";
 import type { Challenge, CycleEntry, Meal, MoodEntry, Routine, Task, Transaction } from "../src/types";
 
 let pass = 0;
@@ -243,6 +245,28 @@ check("mood", widgetLinkToRoute("pbj://open?path=/health/mood") === "/health/moo
 check("budget tab", widgetLinkToRoute("pbj://open?path=/plan&tab=budgeting") === "/plan?tab=budgeting");
 check("a meal", widgetLinkToRoute("pbj://open?path=/meal/abc123xyz") === "/meal/abc123xyz");
 check("meal path tricks refused", widgetLinkToRoute("pbj://open?path=/meal/../admin") === null);
+
+console.log("widget colours follow the app theme");
+{
+  const css = readFileSync(new URL("../src/index.css", import.meta.url), "utf8");
+  const themeVars = (name: string) => {
+    const block = css.match(new RegExp(`\\.theme-${name}\\b[^{]*\\{([^}]*)\\}`))?.[1] ?? "";
+    return Object.fromEntries([...block.matchAll(/--([a-z-]+):\s*(#[0-9a-f]{6})/gi)].map((m) => [m[1], m[2].toLowerCase()]));
+  };
+  for (const name of ["beige", "orange", "green", "blue", "pink", "dark"]) {
+    const v = themeVars(name);
+    const p = widgetPalette(name);
+    const want = {
+      background: v.card, card: v.muted, ink: v.foreground, muted: v["muted-foreground"],
+      accent: v.accent, accentInk: v["accent-foreground"], highlight: v.primary, soft: v.border,
+    };
+    const got = { background: p.background, card: p.card, ink: p.ink, muted: p.muted, accent: p.accent, accentInk: p.accentInk, highlight: p.highlight, soft: p.soft };
+    check(`${name} matches the app's stylesheet`, JSON.stringify(got) === JSON.stringify(want), { got, want });
+  }
+  check("vibrant is the orange theme", widgetPalette("vibrant").name === "orange");
+  check("themes without colours look beige, as in the app", widgetPalette("earthy").name === "beige" && widgetPalette(undefined).name === "beige");
+  check("dark theme has light text on a dark surface", widgetPalette("dark").ink === "#e7ded0" && widgetPalette("dark").background === "#1c1915");
+}
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

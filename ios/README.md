@@ -25,6 +25,10 @@ PB&J's data is encrypted on the phone. A widget runs outside the app and cannot 
 3. Ticking or unticking on a widget shows straight away on the widget and is queued. The next time
    the app is open and unlocked, it saves the queued ticks into the encrypted vault.
 4. Task titles are marked privacy-sensitive, so iOS hides them on the Lock Screen while locked.
+5. The widgets use the colours of the theme picked in Settings, dark included. The app sends the
+   theme's colours (`src/widgets/theme.ts`, copied from `src/index.css`) to the App Group as
+   `widget.theme` each time it starts and whenever the theme changes. The theme stays after signing
+   out. A test checks the colours still match the stylesheet.
 
 ## Running it on a Mac
 
@@ -74,4 +78,5 @@ three places together:
 - Tick every step of a routine on the widget: the streak goes up by one. Untick one: it goes back.
 - Tap the journal widget: the Journal opens on that prompt with the cursor in its answer box.
 - Tap Quick capture: the capture box opens ready to type.
-- Sign out: every widget shows "Sign in".
+- Sign out: every widget says to open PB&J.
+- Change the theme in Settings (try Dark): every widget switches to the same colours.

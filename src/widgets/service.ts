@@ -9,6 +9,7 @@ import type { BudgetSettings, Challenge, CycleEntry, Meal, MoodEntry, Routine, T
 import { buildWidgetSnapshot, parseWidgetActions, QUICK_MOODS } from './data';
 import { applyChallengeAction, applyCycleAction, applyMoodAction } from './apply';
 import { widgetLinkToRoute } from './links';
+import { widgetPalette } from './theme';
 
 /**
  * The native side lives in ios/App/App/WidgetBridgePlugin.swift. It stores the
@@ -17,6 +18,7 @@ import { widgetLinkToRoute } from './links';
 interface WidgetBridgePlugin {
   setSnapshot(options: { json: string }): Promise<void>;
   clearSnapshot(): Promise<void>;
+  setTheme(options: { json: string }): Promise<void>;
   takePendingActions(): Promise<{ json: string }>;
 }
 
@@ -143,6 +145,21 @@ const applyPendingThenPublish = async (): Promise<void> => {
   }
 };
 
+/**
+ * Send the app's colour theme to the widgets. Kept apart from the snapshot so
+ * the widgets keep the theme after signing out. Only sent when it changes.
+ */
+let lastThemeJson = '';
+const publishTheme = () => {
+  const json = JSON.stringify(widgetPalette(readSettings().theme));
+  if (json === lastThemeJson) return;
+  lastThemeJson = json;
+  WidgetBridge.setTheme({ json }).catch((error) => {
+    lastThemeJson = '';
+    console.error('Could not send the theme to the Home Screen widgets:', error);
+  });
+};
+
 const openLink = (link: string) => {
   const route = widgetLinkToRoute(link);
   if (route) window.location.hash = `#${route}`;
@@ -175,6 +192,7 @@ export const startWidgetSync = (): void => {
     WidgetBridge.clearSnapshot().catch(() => undefined);
   });
   window.addEventListener('serene-settings-changed', () => {
+    publishTheme();
     if (storage.isUnlocked) schedulePublish();
   });
   window.addEventListener('storage-update', (event) => {
@@ -182,5 +200,6 @@ export const startWidgetSync = (): void => {
     if (key && WATCHED_KEYS.has(key) && !applying) schedulePublish();
   });
 
+  publishTheme();
   if (storage.isUnlocked) void applyPendingThenPublish();
 };

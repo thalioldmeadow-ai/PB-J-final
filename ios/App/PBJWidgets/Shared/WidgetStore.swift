@@ -121,6 +121,7 @@ enum WidgetStore {
     static let snapshotKey = "widget.snapshot"
     static let pendingKey = "widget.pendingActions"
     static let promptOffsetKey = "widget.promptOffset"
+    static let themeKey = "widget.theme"
 
     static var defaults: UserDefaults? {
         guard let group = Bundle.main.object(forInfoDictionaryKey: "PBJAppGroup") as? String,

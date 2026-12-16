@@ -90,7 +90,7 @@ struct JournalPromptView: View {
             if family != .systemSmall {
                 Label("Write", systemImage: "pencil")
                     .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(PBJTheme.onAccent)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(Capsule().fill(PBJTheme.moss))

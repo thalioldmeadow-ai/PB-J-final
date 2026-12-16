@@ -1,14 +1,51 @@
 import SwiftUI
 
-/// The app's default beige theme (src/index.css), so widgets look like PB&J.
+/// The colours of the theme chosen in the app's settings (src/widgets/theme.ts
+/// sends them; they come from src/index.css). Before the app has sent one, the
+/// widgets use the default beige theme.
+struct PBJPalette: Decodable {
+    var name: String
+    var background: String
+    var card: String
+    var ink: String
+    var muted: String
+    var accent: String
+    var accentInk: String
+    var highlight: String
+    var soft: String
+
+    static let beige = PBJPalette(
+        name: "beige", background: "#f2ede3", card: "#ded5c5", ink: "#191613", muted: "#6a5a47",
+        accent: "#38452f", accentInk: "#f6f1e7", highlight: "#7c3b23", soft: "#c6b79e"
+    )
+
+    static var current: PBJPalette {
+        guard let json = WidgetStore.defaults?.string(forKey: WidgetStore.themeKey),
+              let data = json.data(using: .utf8),
+              let palette = try? JSONDecoder().decode(PBJPalette.self, from: data) else { return .beige }
+        return palette
+    }
+}
+
+/// The widgets' colours, read fresh each time a widget is drawn so a theme
+/// change in the app shows on the next refresh.
 enum PBJTheme {
-    static let background = Color(red: 0.961, green: 0.941, blue: 0.910)   // warm paper
-    static let card = Color(red: 0.988, green: 0.976, blue: 0.957)
-    static let ink = Color(red: 0.231, green: 0.184, blue: 0.165)          // dark brown text
-    static let muted = Color(red: 0.231, green: 0.184, blue: 0.165).opacity(0.55)
-    static let moss = Color(red: 0.549, green: 0.569, blue: 0.424)         // #8C916C
-    static let rose = Color(red: 0.784, green: 0.608, blue: 0.608)         // #C89B9B
-    static let sand = Color(red: 0.780, green: 0.686, blue: 0.580)         // #C7AF94
+    private static func pick(_ key: KeyPath<PBJPalette, String>) -> Color {
+        color(hex: PBJPalette.current[keyPath: key]) ?? color(hex: PBJPalette.beige[keyPath: key]) ?? .gray
+    }
+
+    static var isDark: Bool { PBJPalette.current.name == "dark" }
+    static var background: Color { pick(\.background) }
+    static var card: Color { pick(\.card) }
+    static var ink: Color { pick(\.ink) }
+    static var muted: Color { pick(\.muted) }
+    /// Ticks, buttons and progress: the theme's accent colour.
+    static var moss: Color { pick(\.accent) }
+    /// Text and icons drawn on top of the accent colour.
+    static var onAccent: Color { pick(\.accentInk) }
+    /// Warm highlights, such as a period day.
+    static var rose: Color { pick(\.highlight) }
+    static var sand: Color { pick(\.soft) }
 
     static func color(hex: String?) -> Color? {
         guard let hex, hex.count == 7, hex.hasPrefix("#"),
@@ -24,7 +61,9 @@ enum PBJTheme {
 extension View {
     /// The widget background, in the style iOS 17+ requires.
     func pbjBackground() -> some View {
-        containerBackground(for: .widget) { PBJTheme.background }
+        self
+            .environment(\.colorScheme, PBJTheme.isDark ? .dark : .light)
+            .containerBackground(for: .widget) { PBJTheme.background }
     }
 }
 
@@ -60,7 +99,7 @@ struct TickMark: View {
             if done {
                 Image(systemName: "checkmark")
                     .font(.system(size: size * 0.5, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(PBJTheme.onAccent)
             }
         }
         .frame(width: size, height: size)

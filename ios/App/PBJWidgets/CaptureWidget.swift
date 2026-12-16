@@ -55,7 +55,7 @@ struct CaptureWidgetView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Image(systemName: "plus")
                         .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(PBJTheme.onAccent)
                         .frame(width: 40, height: 40)
                         .background(Circle().fill(PBJTheme.moss))
                         .widgetAccentable()

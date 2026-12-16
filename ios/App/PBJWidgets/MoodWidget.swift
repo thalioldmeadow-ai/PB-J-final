@@ -135,7 +135,7 @@ struct MoodWidgetView: View {
             VStack(spacing: 3) {
                 Image(systemName: MoodIcon.name(choice.id))
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(selected ? Color.white : PBJTheme.moss)
+                    .foregroundStyle(selected ? PBJTheme.onAccent : PBJTheme.moss)
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(selected ? PBJTheme.moss : PBJTheme.card))
                     .widgetAccentable()
