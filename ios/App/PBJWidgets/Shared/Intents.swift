@@ -57,6 +57,84 @@ struct SetRoutineStepIntent: AppIntent {
     }
 }
 
+struct SetMoodIntent: AppIntent {
+    static var title: LocalizedStringResource = "Log a mood"
+    static var description = IntentDescription("Logs, changes or clears today's quick mood check-in in PB&J.")
+    static var isDiscoverable = false
+
+    @Parameter(title: "Check-in") var entryID: String
+    @Parameter(title: "Mood") var moodID: String
+    @Parameter(title: "Day") var day: String
+    @Parameter(title: "Logged") var completed: Bool
+
+    init() {}
+
+    init(entryID: String, moodID: String, day: String, completed: Bool) {
+        self.entryID = entryID
+        self.moodID = moodID
+        self.day = day
+        self.completed = completed
+    }
+
+    func perform() async throws -> some IntentResult {
+        if let action = WidgetStore.newAction(kind: "mood.set", completed: completed, day: day, entryId: entryID, moodId: moodID) {
+            WidgetStore.append(action)
+        }
+        return .result()
+    }
+}
+
+struct SetChallengeDayIntent: AppIntent {
+    static var title: LocalizedStringResource = "Mark a challenge day"
+    static var description = IntentDescription("Marks a day of your PB&J challenge done or not done.")
+    static var isDiscoverable = false
+
+    @Parameter(title: "Challenge") var challengeID: String
+    @Parameter(title: "Day number") var dayNumber: Int
+    @Parameter(title: "Day") var day: String
+    @Parameter(title: "Done") var completed: Bool
+
+    init() {}
+
+    init(challengeID: String, dayNumber: Int, day: String, completed: Bool) {
+        self.challengeID = challengeID
+        self.dayNumber = dayNumber
+        self.day = day
+        self.completed = completed
+    }
+
+    func perform() async throws -> some IntentResult {
+        if let action = WidgetStore.newAction(
+            kind: "challenge.setDay", completed: completed, day: day, challengeId: challengeID, dayNumber: dayNumber
+        ) {
+            WidgetStore.append(action)
+        }
+        return .result()
+    }
+}
+
+struct SetPeriodTodayIntent: AppIntent {
+    static var title: LocalizedStringResource = "Log a period day"
+    static var isDiscoverable = false
+
+    @Parameter(title: "Day") var day: String
+    @Parameter(title: "Period") var completed: Bool
+
+    init() {}
+
+    init(day: String, completed: Bool) {
+        self.day = day
+        self.completed = completed
+    }
+
+    func perform() async throws -> some IntentResult {
+        if let action = WidgetStore.newAction(kind: "cycle.setPeriod", completed: completed, day: day) {
+            WidgetStore.append(action)
+        }
+        return .result()
+    }
+}
+
 /// The journal widget's "next prompt" arrow, like the arrow in the app.
 /// It only changes which built-in prompt the widget shows, so nothing is queued.
 struct NextPromptIntent: AppIntent {

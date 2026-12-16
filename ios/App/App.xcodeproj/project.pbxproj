@@ -9,7 +9,9 @@
 /* Begin PBXBuildFile section */
 		0ACA781004438E0A9827C3B8 /* CaptureWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 06311AC64F1C3FAA0B739411 /* CaptureWidget.swift */; };
 		0C8C13D7C99ED5E5F592F8B1 /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4A4323EB1620ED53D9B36BF3 /* AppIntents.framework */; };
+		26ADADB30C8E85654071AB01 /* ChallengeWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AB153ABF87808F2DF111CA4 /* ChallengeWidget.swift */; };
 		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
+		3D78F96B58092FC535C28875 /* MoodWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51D8836952AAD3202365A2B9 /* MoodWidget.swift */; };
 		413982542A3FE9C683953A17 /* WidgetBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD36D5FFB9D0F3E94F3EE16B /* WidgetBridgePlugin.swift */; };
 		4148D0CEA537A1A987489E4E /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7740539BE2CACA32A46D9725 /* Theme.swift */; };
 		48D1C68365E9A2C9D794405A /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7D890B77CC5EB501226778FD /* WidgetKit.framework */; };
@@ -22,11 +24,13 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		78C8B245FA4BFD1F009763CA /* JournalPromptWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7547E151B3FFDFCB648F4B8 /* JournalPromptWidget.swift */; };
+		7F38784CCAB4A7E189E0D52C /* PrivateWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = D810EB723CBACD76065765D0 /* PrivateWidgets.swift */; };
 		9575E845302683A8004C1ED7 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E844302683A6004C1ED7 /* App.swift */; };
 		9575E847302683C1004C1ED7 /* CapacitorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E846302683BC004C1ED7 /* CapacitorView.swift */; };
 		9575E849302683D7004C1ED7 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9575E848302683D5004C1ED7 /* SceneDelegate.swift */; };
 		958D86914184D6BE8F35790B /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40D620809F9390919277B4C5 /* Intents.swift */; };
 		9ACDEBE3044B05BE7CD31F09 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4105938E869F0DE80DB7B7E9 /* SwiftUI.framework */; };
+		9E4AACD346353643363BE948 /* MealsWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = 565351E84E1840EA772C8375 /* MealsWidget.swift */; };
 		B0CA94DC6CDC17395214FAEF /* PBJWidgetsBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = EBF358054FF35D0D232EDFE8 /* PBJWidgetsBundle.swift */; };
 		C9120871B2E2EEE5C2E933A5 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F016FDC9F7F81F8EF1D9ACE0 /* Foundation.framework */; };
 		D9C35C565D3F5383F5EB13BD /* WidgetStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 901B5056F88E8C04C0240A8F /* WidgetStore.swift */; };
@@ -74,6 +78,9 @@
 		504EC3111FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
+		51D8836952AAD3202365A2B9 /* MoodWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MoodWidget.swift; sourceTree = "<group>"; };
+		565351E84E1840EA772C8375 /* MealsWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MealsWidget.swift; sourceTree = "<group>"; };
+		5AB153ABF87808F2DF111CA4 /* ChallengeWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChallengeWidget.swift; sourceTree = "<group>"; };
 		72062D6C3AFB134FFC228F7D /* RoutineWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RoutineWidget.swift; sourceTree = "<group>"; };
 		7740539BE2CACA32A46D9725 /* Theme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		7D890B77CC5EB501226778FD /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
@@ -82,6 +89,7 @@
 		9575E846302683BC004C1ED7 /* CapacitorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorView.swift; sourceTree = "<group>"; };
 		9575E848302683D5004C1ED7 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		B7547E151B3FFDFCB648F4B8 /* JournalPromptWidget.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalPromptWidget.swift; sourceTree = "<group>"; };
+		D810EB723CBACD76065765D0 /* PrivateWidgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PrivateWidgets.swift; sourceTree = "<group>"; };
 		EBF358054FF35D0D232EDFE8 /* PBJWidgetsBundle.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PBJWidgetsBundle.swift; sourceTree = "<group>"; };
 		EC1A459A525EE01CD992D5A3 /* PBJWidgets.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = PBJWidgets.entitlements; sourceTree = "<group>"; };
 		F016FDC9F7F81F8EF1D9ACE0 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
@@ -133,6 +141,10 @@
 				06311AC64F1C3FAA0B739411 /* CaptureWidget.swift */,
 				135614B3F56FAD2D2D0F43BA /* Info.plist */,
 				EC1A459A525EE01CD992D5A3 /* PBJWidgets.entitlements */,
+				51D8836952AAD3202365A2B9 /* MoodWidget.swift */,
+				5AB153ABF87808F2DF111CA4 /* ChallengeWidget.swift */,
+				565351E84E1840EA772C8375 /* MealsWidget.swift */,
+				D810EB723CBACD76065765D0 /* PrivateWidgets.swift */,
 			);
 			name = PBJWidgets;
 			path = PBJWidgets;
@@ -310,6 +322,10 @@
 				D9C35C565D3F5383F5EB13BD /* WidgetStore.swift in Sources */,
 				4148D0CEA537A1A987489E4E /* Theme.swift in Sources */,
 				958D86914184D6BE8F35790B /* Intents.swift in Sources */,
+				3D78F96B58092FC535C28875 /* MoodWidget.swift in Sources */,
+				26ADADB30C8E85654071AB01 /* ChallengeWidget.swift in Sources */,
+				9E4AACD346353643363BE948 /* MealsWidget.swift in Sources */,
+				7F38784CCAB4A7E189E0D52C /* PrivateWidgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

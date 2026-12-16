@@ -1,11 +1,13 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { App } from '@capacitor/app';
-import { PROMPTS } from '../constants';
+import { CHALLENGES, PROMPTS } from '../constants';
+import { BUILT_IN_MOODS } from '../lib/moodOptions';
 import { storage } from '../lib/storage';
 import { saveRoutineStep } from '../lib/routineProgressStore';
 import type { RoutineDayProgress } from '../lib/routineProgress';
-import type { Routine, Task } from '../types';
-import { buildWidgetSnapshot, parseWidgetActions } from './data';
+import type { BudgetSettings, Challenge, CycleEntry, Meal, MoodEntry, Routine, Task, Transaction, UserSettings } from '../types';
+import { buildWidgetSnapshot, parseWidgetActions, QUICK_MOODS } from './data';
+import { applyChallengeAction, applyCycleAction, applyMoodAction } from './apply';
 import { widgetLinkToRoute } from './links';
 
 /**
@@ -25,7 +27,28 @@ const WATCHED_KEYS = new Set<string>([
   storage.key.TASKS,
   storage.key.ROUTINES,
   storage.key.ROUTINE_PROGRESS,
+  storage.key.MOOD_ENTRIES,
+  storage.key.ACTIVE_CHALLENGES,
+  storage.key.MEALS,
+  storage.key.TRANSACTIONS,
+  storage.key.BUDGET,
+  storage.key.CYCLE_ENTRIES,
 ]);
+
+/** App settings live unencrypted in localStorage (see ThemeProvider). */
+const readSettings = (): Partial<UserSettings> => {
+  try {
+    return JSON.parse(localStorage.getItem('serene-structure-settings') || '{}') as Partial<UserSettings>;
+  } catch {
+    return {};
+  }
+};
+
+/** The uid the app stamps on records (the server id when signed in); falls back to the local account id. */
+const ownerUid = (records: { uid?: string }[], account: string): string =>
+  records.find((record) => typeof record.uid === 'string' && record.uid)?.uid || account;
+
+const moodLabels: Record<string, string> = Object.fromEntries(BUILT_IN_MOODS.map((m) => [m.id, m.label]));
 
 let started = false;
 let publishTimer: number | undefined;
@@ -34,12 +57,40 @@ let applying = false;
 const publishNow = async (): Promise<void> => {
   const account = storage.currentAccount;
   if (!account) return;
-  const [tasks, routines, routineProgress] = await Promise.all([
+  const settings = readSettings();
+  // Budget and cycle widgets are opt-in, and the cycle one also follows the
+  // app's own cycle-tracking switch. When off, their data never leaves the vault.
+  const optIn = {
+    budget: settings.widgetBudget === true,
+    cycle: settings.widgetCycle === true && settings.showCycleTracking !== false,
+  };
+  const [tasks, routines, routineProgress, moods, challenges, meals] = await Promise.all([
     storage.getAll<Task>(storage.key.TASKS),
     storage.getAll<Routine>(storage.key.ROUTINES),
     storage.getAll<RoutineDayProgress>(storage.key.ROUTINE_PROGRESS),
+    storage.getAll<MoodEntry>(storage.key.MOOD_ENTRIES),
+    storage.getAll<Challenge>(storage.key.ACTIVE_CHALLENGES),
+    storage.getAll<Meal>(storage.key.MEALS),
   ]);
-  const snapshot = buildWidgetSnapshot({ account, tasks, routines, routineProgress, prompts: PROMPTS });
+  const transactions = optIn.budget ? await storage.getAll<Transaction>(storage.key.TRANSACTIONS) : [];
+  const budgetRecords = optIn.budget ? await storage.getAll<BudgetSettings>(storage.key.BUDGET) : [];
+  const cycleEntries = optIn.cycle ? await storage.getAll<CycleEntry>(storage.key.CYCLE_ENTRIES) : [];
+  const snapshot = buildWidgetSnapshot({
+    account,
+    tasks,
+    routines,
+    routineProgress,
+    prompts: PROMPTS,
+    moods,
+    moodChoices: QUICK_MOODS,
+    challenges,
+    challengeCatalog: CHALLENGES,
+    meals,
+    transactions,
+    monthlyBudget: budgetRecords[0]?.totalBudget ?? 0,
+    cycleEntries,
+    optIn,
+  });
   await WidgetBridge.setSnapshot({ json: JSON.stringify(snapshot) });
 };
 
@@ -69,8 +120,19 @@ const applyPendingThenPublish = async (): Promise<void> => {
         if (task && Boolean(task.completed) !== action.completed) {
           await storage.update(storage.key.TASKS, action.taskId, { completed: action.completed });
         }
-      } else {
+      } else if (action.kind === 'routine.setStep') {
         await saveRoutineStep(action.routineId, action.day, action.stepId, action.completed);
+      } else if (action.kind === 'mood.set') {
+        const entries = await storage.getAll<MoodEntry>(storage.key.MOOD_ENTRIES);
+        const next = applyMoodAction(entries, action, moodLabels, ownerUid(entries, account));
+        if (next !== entries) await storage.replaceAll(storage.key.MOOD_ENTRIES, next);
+      } else if (action.kind === 'challenge.setDay') {
+        const record = await storage.getById<Challenge>(storage.key.ACTIVE_CHALLENGES, action.challengeId);
+        if (record) await storage.update(storage.key.ACTIVE_CHALLENGES, record.id, applyChallengeAction(record, action));
+      } else if (action.kind === 'cycle.setPeriod') {
+        const entries = await storage.getAll<CycleEntry>(storage.key.CYCLE_ENTRIES);
+        const next = applyCycleAction(entries, action, ownerUid(entries, account));
+        if (next !== entries) await storage.replaceAll(storage.key.CYCLE_ENTRIES, next);
       }
     }
     await publishNow();
@@ -109,6 +171,9 @@ export const startWidgetSync = (): void => {
   window.addEventListener('serene-vault-locked', () => {
     window.clearTimeout(publishTimer);
     WidgetBridge.clearSnapshot().catch(() => undefined);
+  });
+  window.addEventListener('serene-settings-changed', () => {
+    if (storage.isUnlocked) schedulePublish();
   });
   window.addEventListener('storage-update', (event) => {
     const key = (event as CustomEvent<{ key?: string }>).detail?.key;

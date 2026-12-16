@@ -28,13 +28,13 @@ extension View {
     }
 }
 
-/// Shown when the app has not shared any data, or the account is signed out.
+/// Shown before the app has shared any data, and after signing out.
 struct LockedWidgetView: View {
     var message: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: "lock.fill")
+            Image(systemName: "arrow.up.forward.app.fill")
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(PBJTheme.moss)
                 .widgetAccentable()
@@ -42,9 +42,6 @@ struct LockedWidgetView: View {
             Text(message)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .foregroundStyle(PBJTheme.ink)
-            Text("Open PB&J")
-                .font(.system(size: 11, weight: .medium, design: .rounded))
-                .foregroundStyle(PBJTheme.muted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }

@@ -10,6 +10,11 @@ struct PBJWidgetsBundle: WidgetBundle {
         CaptureWidget()
         RoutineWidget()
         JournalPromptWidget()
+        MoodWidget()
+        ChallengeWidget()
+        MealsWidget()
+        BudgetWidget()
+        CycleWidget()
         if #available(iOS 18.0, *) {
             CaptureControl()
         }

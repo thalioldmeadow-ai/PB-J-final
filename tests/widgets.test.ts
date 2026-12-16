@@ -7,9 +7,11 @@
 
 import { PROMPTS } from "../src/constants";
 import { activeStreak, completedStepIdsFor, routineDayKey, setRoutineStep, type RoutineDayProgress } from "../src/lib/routineProgress";
-import { buildWidgetSnapshot, parseWidgetActions, timeLabelToMinutes } from "../src/widgets/data";
+import { buildWidgetSnapshot, cycleStatus, formatMoney, parseWidgetActions, QUICK_MOODS, timeLabelToMinutes } from "../src/widgets/data";
+import { applyChallengeAction, applyCycleAction, applyMoodAction } from "../src/widgets/apply";
+import { CHALLENGES } from "../src/constants";
 import { widgetLinkToRoute } from "../src/widgets/links";
-import type { Routine, Task } from "../src/types";
+import type { Challenge, CycleEntry, Meal, MoodEntry, Routine, Task, Transaction } from "../src/types";
 
 let pass = 0;
 let fail = 0;
@@ -145,6 +147,101 @@ check("other scheme refused", widgetLinkToRoute("https://open?path=/plan") === n
 check("unknown params dropped", widgetLinkToRoute("pbj://open?path=/plan&next=https://evil") === "/plan");
 check("odd values dropped", widgetLinkToRoute("pbj://open?path=/journal&prompt=<script>") === "/journal");
 check("garbage", widgetLinkToRoute("not a url") === null);
+
+console.log("later widgets: snapshot");
+const moodEntries: MoodEntry[] = [
+  { id: "m-old", uid: "u", date: localIso(14, 9), moodId: "calm", intensity: 5, factors: [], createdAt: localIso(14, 9) },
+  { id: "m-app", uid: "u", date: localIso(15, 8), moodId: "anxious", moodLabels: { anxious: "Anxious" }, intensity: 7, factors: ["work"], note: "big day", createdAt: localIso(15, 8) },
+];
+const activeChallenge: Challenge = {
+  id: "ac1", challengeId: CHALLENGES[0].id, title: CHALLENGES[0].title, description: "", days: [],
+  completedDays: [1, 2, 3], dayDoneDates: { "3": "2026-12-15" }, active: true,
+};
+const meals: Meal[] = [
+  { id: "dinner", uid: "u", date: localIso(15, 18), type: "dinner", name: "Stir fry" },
+  { id: "breakfast", uid: "u", date: localIso(15, 7), type: "breakfast", name: "Oats" },
+  { id: "old", uid: "u", date: localIso(10), type: "lunch", name: "Soup" },
+];
+const txns: Transaction[] = [
+  { id: "t1", uid: "u", title: "Tea", amount: 8.9, type: "expense", category: "food", date: localIso(3) },
+  { id: "t2", uid: "u", title: "Rent", amount: 400, type: "expense", category: "bills", date: localIso(1) },
+  { id: "t3", uid: "u", title: "Pay", amount: 1000, type: "income", category: "pay", date: localIso(2) },
+  { id: "t4", uid: "u", title: "Last month", amount: 50, type: "expense", category: "food", date: new Date(2026, 10, 20).toISOString() },
+];
+const cycle: CycleEntry[] = [
+  { id: "c1", uid: "u", date: "2026-12-02", flow: "medium", symptoms: [] },
+  { id: "c2", uid: "u", date: "2026-12-03", flow: "light", symptoms: [] },
+];
+const base = { account: "acct", tasks: [], routines: [], routineProgress: [], prompts: PROMPTS, now };
+const full = buildWidgetSnapshot({
+  ...base, moods: moodEntries, challenges: [activeChallenge], challengeCatalog: CHALLENGES, meals,
+  transactions: txns, monthlyBudget: 1000, cycleEntries: cycle, optIn: { budget: true, cycle: true },
+});
+check("mood choices", full.mood?.choices.map((c) => c.id).join() === QUICK_MOODS.map((c) => c.id).join());
+check("today's latest mood, not yesterday's", full.mood?.today?.entryId === "m-app" && full.mood?.today?.label === "Anxious" && full.mood.today.fromWidget === false);
+check("no mood today", buildWidgetSnapshot({ ...base, moods: [moodEntries[0]] }).mood?.today === undefined);
+check("challenge", full.challenge?.id === "ac1" && full.challenge.totalDays === CHALLENGES[0].days.length && full.challenge.doneToday === 3, full.challenge);
+check("challenge task text from the catalogue", full.challenge?.days[3]?.task === CHALLENGES[0].days[3].task);
+check("no active challenge", buildWidgetSnapshot({ ...base, challenges: [{ ...activeChallenge, active: false }] }).challenge === undefined);
+check("meals today in meal order", (full.meals ?? []).map((m) => m.id).join() === "breakfast,dinner");
+check("budget this month's expenses only", full.budget?.spent === 408.9 && full.budget.left === 591.1 && full.budget.leftLabel === "$591.10", full.budget);
+check("cycle day", full.cycle?.cycleDay === 14 && full.cycle.phase === "Ovulatory" && full.cycle.periodToday === false, full.cycle);
+const off = buildWidgetSnapshot({ ...base, transactions: txns, monthlyBudget: 1000, cycleEntries: cycle });
+check("budget and cycle left out unless switched on", off.budget === undefined && off.cycle === undefined && off.optIn?.budget === false);
+check("money format", formatMoney(1200) === "$1,200" && formatMoney(-5.5) === "-$5.50");
+
+console.log("cycle status");
+check("period today", cycleStatus([{ id: "a", uid: "u", date: "2026-12-15", flow: "light", symptoms: [] }], now).cycleDay === 1);
+check("unknown when nothing logged", cycleStatus([], now).cycleDay === undefined);
+check("unknown after 45 days", cycleStatus([{ id: "a", uid: "u", date: "2026-10-01", flow: "light", symptoms: [] }], now).cycleDay === undefined);
+check("menstrual phase", cycleStatus([{ id: "a", uid: "u", date: "2026-12-12", flow: "light", symptoms: [] }], now).phase === "Menstrual");
+
+console.log("later widgets: taps");
+const moodTap = (completed: boolean, moodId = "calm", entryId = "w1") =>
+  ({ id: "x", account: "acct", at: "2026-12-15T10:00:00.000Z", kind: "mood.set" as const, entryId, moodId, day: "2026-12-15", completed });
+let moods2 = applyMoodAction(moodEntries, moodTap(true), { calm: "Calm" }, "u");
+const logged = moods2.find((m) => m.id === "w1");
+check("widget logs a check-in", logged?.source === "widget" && logged.moodId === "calm" && logged.moodLabels?.calm === "Calm" && moods2.length === 3);
+moods2 = applyMoodAction(moods2, moodTap(true, "tired"), { tired: "Tired" }, "u");
+check("tapping another face changes it", moods2.find((m) => m.id === "w1")?.moodId === "tired" && moods2.length === 3);
+moods2 = applyMoodAction(moods2, moodTap(false, "tired"), {}, "u");
+check("tapping it again clears it", !moods2.some((m) => m.id === "w1") && moods2.length === 2);
+check("app entries are never changed from the widget", applyMoodAction(moodEntries, moodTap(false, "calm", "m-app"), {}, "u") === moodEntries);
+
+const dayTap = (dayNumber: number, completed: boolean) =>
+  ({ id: "x", account: "acct", at: "", kind: "challenge.setDay" as const, challengeId: "ac1", dayNumber, day: "2026-12-15", completed });
+const marked = applyChallengeAction(activeChallenge, dayTap(4, true));
+check("challenge day marked with today's date", marked.completedDays?.join() === "1,2,3,4" && marked.dayDoneDates?.["4"] === "2026-12-15");
+const unmarked = applyChallengeAction({ ...activeChallenge, ...marked }, dayTap(4, false));
+check("challenge day unmarked", unmarked.completedDays?.join() === "1,2,3" && unmarked.dayDoneDates?.["4"] === undefined);
+
+const cycleTap = (completed: boolean) => ({ id: "cw", account: "acct", at: "now", kind: "cycle.setPeriod" as const, day: "2026-12-15", completed });
+let cyc = applyCycleAction(cycle, cycleTap(true), "u");
+check("period logged for today", cyc.find((e) => e.date === "2026-12-15")?.flow === "medium");
+cyc = applyCycleAction(cyc, cycleTap(false), "u");
+check("bare widget entry removed on untick", !cyc.some((e) => e.date === "2026-12-15"));
+const detailed: CycleEntry[] = [{ id: "d", uid: "u", date: "2026-12-15", flow: "heavy", symptoms: ["Cramps"] }];
+check("ticking keeps an existing flow", applyCycleAction(detailed, cycleTap(true), "u")[0].flow === "heavy");
+const cleared = applyCycleAction(detailed, cycleTap(false), "u");
+check("untick keeps symptoms, clears flow", cleared.length === 1 && cleared[0].flow === "none" && cleared[0].symptoms[0] === "Cramps");
+
+const laterActions = parseWidgetActions(
+  [
+    { id: "a", account: "acct", at: "1", kind: "mood.set", entryId: "w", moodId: "calm", day: "2026-12-15", completed: true },
+    { id: "b", account: "acct", at: "2", kind: "challenge.setDay", challengeId: "ac1", dayNumber: 4, day: "2026-12-15", completed: true },
+    { id: "c", account: "acct", at: "3", kind: "cycle.setPeriod", day: "2026-12-15", completed: false },
+    { id: "d", account: "acct", at: "4", kind: "challenge.setDay", challengeId: "ac1", dayNumber: 0, day: "2026-12-15", completed: true },
+    { id: "e", account: "acct", at: "5", kind: "cycle.setPeriod", day: "yesterday", completed: true },
+  ],
+  "acct",
+);
+check("new tap kinds parsed, bad ones dropped", laterActions.map((a) => a.id).join() === "a,b,c", laterActions.map((a) => a.id));
+
+console.log("later widgets: links");
+check("mood", widgetLinkToRoute("pbj://open?path=/health/mood") === "/health/mood");
+check("budget tab", widgetLinkToRoute("pbj://open?path=/plan&tab=budgeting") === "/plan?tab=budgeting");
+check("a meal", widgetLinkToRoute("pbj://open?path=/meal/abc123xyz") === "/meal/abc123xyz");
+check("meal path tricks refused", widgetLinkToRoute("pbj://open?path=/meal/../admin") === null);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

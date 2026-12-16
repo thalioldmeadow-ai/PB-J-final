@@ -103,7 +103,7 @@ struct RoutineWidgetView: View {
     var body: some View {
         Group {
             if !entry.signedIn {
-                LockedWidgetView(message: "Sign in to see your routine")
+                LockedWidgetView(message: "Open PB&J once to set up widgets")
             } else if let routine = entry.routine {
                 content(routine)
             } else {

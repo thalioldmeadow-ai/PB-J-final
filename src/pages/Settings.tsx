@@ -400,6 +400,39 @@ const Settings: React.FC = () => {
         </div>
       </section>
 
+      {/* Home Screen widgets: the private ones stay off until switched on here. */}
+      <section className="space-y-3">
+        <div className="space-y-1">
+          <h3 className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">Home Screen widgets</h3>
+          <p className="text-[10px] text-muted-foreground">
+            In the iPhone app. When on, the widget can show this on your Home Screen; it is hidden on the Lock Screen while your phone is locked.
+          </p>
+        </div>
+        {([
+          { key: 'widgetBudget', title: 'Budget widget', detail: "Show what's left of this month's budget" },
+          { key: 'widgetCycle', title: 'Cycle widget', detail: settings.showCycleTracking ? 'Show your cycle day and phase' : 'Turn on Cycle Tracking above first' },
+        ] as const).map(({ key, title, detail }) => {
+          const on = settings[key] === true;
+          return (
+            <div key={key} className="flex items-center justify-between p-4 rounded-2xl bg-card border border-border shadow-sm">
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold">{title}</h3>
+                <p className="text-[10px] text-muted-foreground">{detail}</p>
+              </div>
+              <button
+                onClick={() => updateSettings({ [key]: !on })}
+                role="switch"
+                aria-checked={on}
+                aria-label={title}
+                className={cn('w-12 h-6 rounded-full transition-all duration-300 relative', on ? 'bg-primary' : 'bg-muted')}
+              >
+                <div className={cn('absolute top-1 w-4 h-4 rounded-full bg-card transition-all duration-300', on ? 'left-7' : 'left-1')} />
+              </button>
+            </div>
+          );
+        })}
+      </section>
+
       {/* AI Assistant Section */}
       <section className="space-y-6">
         <div className="flex items-center gap-2">

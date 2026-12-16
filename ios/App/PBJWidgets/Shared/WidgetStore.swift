@@ -15,6 +15,54 @@ struct WidgetSnapshot: Codable {
     var tasks: [WidgetTask]
     var routines: [WidgetRoutine]
     var prompts: [WidgetPrompt]
+    var mood: WidgetMood?
+    var challenge: WidgetChallenge?
+    var meals: [WidgetMeal]?
+    var budget: WidgetBudget?
+    var cycle: WidgetCycle?
+    var optIn: OptIn?
+
+    struct OptIn: Codable { var budget: Bool; var cycle: Bool }
+}
+
+struct WidgetMood: Codable {
+    struct Choice: Codable, Identifiable, Hashable { var id: String; var label: String }
+    struct Today: Codable { var entryId: String; var moodId: String; var label: String; var at: String; var fromWidget: Bool }
+    var choices: [Choice]
+    var today: Today?
+}
+
+struct WidgetChallenge: Codable {
+    struct Day: Codable, Hashable { var day: Int; var task: String }
+    var id: String
+    var title: String
+    var totalDays: Int
+    var completedDays: [Int]
+    var doneToday: Int?
+    var days: [Day]
+}
+
+struct WidgetMeal: Codable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var type: String
+    var day: String
+}
+
+struct WidgetBudget: Codable {
+    var month: String
+    var budget: Double
+    var spent: Double
+    var left: Double
+    var budgetLabel: String
+    var spentLabel: String
+    var leftLabel: String
+}
+
+struct WidgetCycle: Codable {
+    var cycleDay: Int?
+    var phase: String?
+    var periodToday: Bool
 }
 
 struct WidgetTask: Codable, Identifiable, Hashable {
@@ -62,6 +110,10 @@ struct PendingAction: Codable {
     var routineId: String?
     var day: String?
     var stepId: String?
+    var entryId: String?
+    var moodId: String?
+    var challengeId: String?
+    var dayNumber: Int?
     var completed: Bool
 }
 
@@ -120,13 +172,52 @@ enum WidgetStore {
 
     static func newAction(
         kind: String, completed: Bool,
-        taskId: String? = nil, routineId: String? = nil, day: String? = nil, stepId: String? = nil
+        taskId: String? = nil, routineId: String? = nil, day: String? = nil, stepId: String? = nil,
+        entryId: String? = nil, moodId: String? = nil, challengeId: String? = nil, dayNumber: Int? = nil
     ) -> PendingAction? {
         guard let account = snapshot()?.account else { return nil }
         return PendingAction(
             id: UUID().uuidString, account: account, at: isoNow(), kind: kind,
-            taskId: taskId, routineId: routineId, day: day, stepId: stepId, completed: completed
+            taskId: taskId, routineId: routineId, day: day, stepId: stepId,
+            entryId: entryId, moodId: moodId, challengeId: challengeId, dayNumber: dayNumber,
+            completed: completed
         )
+    }
+
+    /// Today's mood as the Mood widget shows it: the snapshot's latest check-in,
+    /// replaced by the newest unsaved tap from the widget.
+    struct MoodNow { var entryId: String?; var moodId: String?; var label: String?; var fromWidget: Bool }
+
+    static func moodNow(snapshot: WidgetSnapshot, pending: [PendingAction], day: String) -> MoodNow {
+        let today = snapshot.day == day ? snapshot.mood?.today : nil
+        if let tap = pending.last(where: { $0.kind == "mood.set" && $0.day == day }) {
+            if !tap.completed { return MoodNow(entryId: nil, moodId: nil, label: nil, fromWidget: true) }
+            let label = snapshot.mood?.choices.first { $0.id == tap.moodId }?.label ?? tap.moodId
+            return MoodNow(entryId: tap.entryId, moodId: tap.moodId, label: label, fromWidget: true)
+        }
+        return MoodNow(entryId: today?.entryId, moodId: today?.moodId, label: today?.label, fromWidget: today?.fromWidget ?? false)
+    }
+
+    /// Challenge days done, with unsaved widget taps applied, and the day done today if any.
+    static func challengeNow(_ challenge: WidgetChallenge, snapshotDay: String, pending: [PendingAction], day: String) -> (done: Set<Int>, doneToday: Int?) {
+        var done = Set(challenge.completedDays)
+        var doneToday = snapshotDay == day ? challenge.doneToday : nil
+        for tap in pending where tap.kind == "challenge.setDay" && tap.challengeId == challenge.id {
+            guard let number = tap.dayNumber else { continue }
+            if tap.completed {
+                done.insert(number)
+                if tap.day == day { doneToday = number }
+            } else {
+                done.remove(number)
+                if doneToday == number { doneToday = nil }
+            }
+        }
+        return (done, doneToday)
+    }
+
+    static func periodToday(snapshot: WidgetSnapshot, pending: [PendingAction], day: String) -> Bool {
+        if let tap = pending.last(where: { $0.kind == "cycle.setPeriod" && $0.day == day }) { return tap.completed }
+        return snapshot.day == day && (snapshot.cycle?.periodToday ?? false)
     }
 }
 
@@ -151,6 +242,16 @@ enum PBJDates {
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyy-MM-dd"
         return formatter.string(from: date)
+    }
+
+    /// Midday on a yyyy-MM-dd day in the phone's time zone.
+    static func date(fromDayKey key: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.date(from: "\(key) 12:00")
     }
 
     static func minuteOfDay(_ date: Date = Date()) -> Int {

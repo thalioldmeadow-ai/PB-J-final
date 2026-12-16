@@ -91,9 +91,9 @@ struct TodayWidgetView: View {
         Group {
             if !entry.signedIn {
                 switch family {
-                case .accessoryInline: Text("PB&J is locked")
+                case .accessoryInline: Text("Open PB&J to set up")
                 case .accessoryRectangular: Text("Open PB&J to see today").font(.caption)
-                default: LockedWidgetView(message: "Sign in to see today")
+                default: LockedWidgetView(message: "Open PB&J once to set up widgets")
                 }
             } else {
                 switch family {
