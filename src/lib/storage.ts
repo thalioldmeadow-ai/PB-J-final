@@ -63,7 +63,7 @@ class StorageService {
     return this.isUnlocked ? this.accountId : null;
   }
 
-  private announce(name: 'serene-vault-unlocked' | 'serene-vault-locked'): void {
+  private announce(name: 'serene-vault-unlocked' | 'serene-signed-out'): void {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(name));
   }
 
@@ -120,13 +120,17 @@ class StorageService {
     this.announce('serene-vault-unlocked');
   }
 
-  lock(): void {
+  /**
+   * Forget the decrypted copy. `signedOut` is set when the person signs out or
+   * deletes the account: only then do the Home Screen widgets forget their copy
+   * too. A lock because the server session lapsed keeps the widgets working.
+   */
+  lock(options: { signedOut?: boolean } = {}): void {
     this.cache.clear();
     this.cryptoKey = null;
     this.accountId = null;
     this.writes.clear();
-    // The Home Screen widgets clear their copy when the vault locks.
-    this.announce('serene-vault-locked');
+    if (options.signedOut) this.announce('serene-signed-out');
   }
 
   /**

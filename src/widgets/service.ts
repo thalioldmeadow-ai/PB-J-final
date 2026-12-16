@@ -168,7 +168,9 @@ export const startWidgetSync = (): void => {
   });
 
   window.addEventListener('serene-vault-unlocked', () => void applyPendingThenPublish());
-  window.addEventListener('serene-vault-locked', () => {
+  // Only signing out (or deleting the account) clears the widgets. A lapsed
+  // server session locks the app but leaves the widgets working.
+  window.addEventListener('serene-signed-out', () => {
     window.clearTimeout(publishTimer);
     WidgetBridge.clearSnapshot().catch(() => undefined);
   });
