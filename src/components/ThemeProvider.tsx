@@ -53,6 +53,8 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     root.classList.remove('font-dyslexic');
 
     localStorage.setItem('serene-structure-settings', JSON.stringify(settings));
+    // The Home Screen widgets refresh when a widget switch changes.
+    window.dispatchEvent(new CustomEvent('serene-settings-changed'));
   }, [settings]);
 
   const updateSettings = (newSettings: Partial<UserSettings>) => {

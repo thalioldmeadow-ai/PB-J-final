@@ -38,6 +38,7 @@
     "backup:test": "tsx tests/backup-data-dir.test.ts",
     "sync:crypto:test": "tsx tests/sync-crypto.test.ts",
     "sync:engine:test": "tsx tests/sync-engine.test.ts",
+    "widgets:test": "tsx tests/widgets.test.ts",
     "sync:migration:test": "tsx tests/sync-migration.test.ts",
     "sync:protocol:test": "tsx tests/sync-protocol.test.ts",
     "sync:service:test": "tsx tests/sync-service.test.ts",
@@ -78,9 +79,14 @@
     "admin:mfa:recovery": "tsx scripts/admin-mfa-recovery.ts",
     "ai:admin:settings:test": "tsx tests/ai-admin-settings-validation.test.ts",
     "accounts:registration": "tsx scripts/verify-registration.ts",
-    "accounts:lifecycle": "tsx scripts/verify-account-lifecycle-hosted.ts"
+    "accounts:lifecycle": "tsx scripts/verify-account-lifecycle-hosted.ts",
+    "ios:sync": "npm run build && cap sync ios",
+    "ios:open": "cap open ios"
   },
   "dependencies": {
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
     "@revenuecat/purchases-js": "^1.74.0",
     "@supabase/supabase-js": "^2.118.0",
     "@tailwindcss/vite": "^4.1.14",
@@ -99,6 +105,7 @@
     "vite": "^6.2.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
     "@electric-sql/pglite": "^0.5.15",
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",

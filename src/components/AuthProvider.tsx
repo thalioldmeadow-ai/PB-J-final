@@ -312,7 +312,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = useCallback(async () => {
     await serverLogout();
-    storage.lock();
+    storage.lock({ signedOut: true });
     personalSync.lock();
     clearSession();
     setUser(null);
@@ -344,7 +344,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // kept so the same verified identity can sign in again on a new device.
     deleteLocalAccount(user.vaultId);
     await serverLogout();
-    storage.lock();
+    storage.lock({ signedOut: true });
     personalSync.lock();
     setUser(null);
     setHasAccounts(listAccounts().length > 0);
@@ -365,7 +365,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOutEverywhere = useCallback(async () => {
     const message = await serverSignOutEverywhere();
-    storage.lock();
+    storage.lock({ signedOut: true });
     personalSync.lock();
     clearSession();
     setUser(null);
@@ -390,7 +390,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localProblem =
         'This device could not remove its encrypted journal; clear this site’s data in your browser settings.';
     }
-    storage.lock();
+    storage.lock({ signedOut: true });
     try {
       await personalSync.clearForDeletion();
     } catch {

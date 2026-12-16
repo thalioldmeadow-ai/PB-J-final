@@ -224,7 +224,9 @@ const Home: React.FC = () => {
     if (!activeChallenge.completedDays?.includes(nextDay)) {
       try {
         await storage.update(storage.key.ACTIVE_CHALLENGES, activeChallenge.id, {
-          completedDays: [...(activeChallenge.completedDays || []), nextDay]
+          completedDays: [...(activeChallenge.completedDays || []), nextDay],
+          // The Challenge widget shows "done today" from this.
+          dayDoneDates: { ...(activeChallenge.dayDoneDates || {}), [String(nextDay)]: format(new Date(), 'yyyy-MM-dd') },
         });
       } catch (error) {
         console.error("Error updating challenge:", error);
