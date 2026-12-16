@@ -70,6 +70,7 @@ const tasks: Task[] = [
   task("tomorrow", { date: localIso(16), time: "08:00 AM" }),
   task("yesterday", { date: localIso(14) }),
   task("next-week", { date: localIso(22) }),
+  task("in-three-weeks", { date: localIso(29) + "" }),
   task("bad-colour", { color: "bg-moss/80", order: 3 }),
 ];
 const today = routineDayKey(now);
@@ -81,10 +82,10 @@ check("version and account", snap.version === 1 && snap.account === "acct");
 check("local day", snap.day === "2026-12-15", snap.day);
 check(
   "today then tomorrow, timed first in time order, to-dos in list order",
-  snap.tasks.map((t) => t.id).join(",") === "first,later,todo-a,todo-b,bad-colour,tomorrow",
+  snap.tasks.map((t) => t.id).join(",") === "first,later,todo-a,todo-b,bad-colour,tomorrow,next-week",
   snap.tasks.map((t) => t.id),
 );
-check("other days left out", !snap.tasks.some((t) => t.id === "yesterday" || t.id === "next-week"));
+check("past days and days past the two-week window left out", !snap.tasks.some((t) => t.id === "yesterday" || t.id === "in-three-weeks"));
 const later = snap.tasks.find((t) => t.id === "later")!;
 check("time block fields", later.kind === "timeblock" && later.startMinute === 900 && later.timeLabel === "03:00 PM" && later.durationMinutes === 30 && later.color === "#C7AF94");
 check("tailwind colours dropped", snap.tasks.find((t) => t.id === "bad-colour")!.color === undefined);
@@ -183,7 +184,7 @@ check("no mood today", buildWidgetSnapshot({ ...base, moods: [moodEntries[0]] })
 check("challenge", full.challenge?.id === "ac1" && full.challenge.totalDays === CHALLENGES[0].days.length && full.challenge.doneToday === 3, full.challenge);
 check("challenge task text from the catalogue", full.challenge?.days[3]?.task === CHALLENGES[0].days[3].task);
 check("no active challenge", buildWidgetSnapshot({ ...base, challenges: [{ ...activeChallenge, active: false }] }).challenge === undefined);
-check("meals today in meal order", (full.meals ?? []).map((m) => m.id).join() === "breakfast,dinner");
+check("meals in day then meal order, past days left out", (full.meals ?? []).map((m) => m.id).join() === "breakfast,dinner");
 check("budget this month's expenses only", full.budget?.spent === 408.9 && full.budget.left === 591.1 && full.budget.leftLabel === "$591.10", full.budget);
 check("cycle day", full.cycle?.cycleDay === 14 && full.cycle.phase === "Ovulatory" && full.cycle.periodToday === false, full.cycle);
 const off = buildWidgetSnapshot({ ...base, transactions: txns, monthlyBudget: 1000, cycleEntries: cycle });

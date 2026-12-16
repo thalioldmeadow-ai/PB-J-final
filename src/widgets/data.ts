@@ -7,14 +7,23 @@ import { activeStreak, completedStepIdsFor, routineDayKey, type RoutineDayProgre
  *
  * Widgets run outside the app and cannot unlock the encrypted vault, so the
  * app writes this small snapshot into the shared App Group while it is
- * unlocked, and clears it on sign-out. It holds only what the four widgets
- * draw: today's and tomorrow's tasks, routines with today's ticks, and the
- * built-in journal prompts. Journal entries never go in here.
+ * unlocked, and clears it on sign-out. It holds only what the widgets draw:
+ * the next two weeks of tasks and meals (so the widgets stay right for days
+ * without the app being opened), routines with today's ticks, the built-in
+ * journal prompts, and the opt-in budget and cycle figures. Journal entries
+ * never go in here.
  *
  * The Swift side reads the same shape: ios/App/PBJWidgets/Shared/WidgetModels.swift.
  * Bump WIDGET_SNAPSHOT_VERSION when a field changes meaning.
  */
 export const WIDGET_SNAPSHOT_VERSION = 1;
+
+/**
+ * Days ahead the snapshot covers. PB&J's data only changes when the app runs,
+ * so with this window the widgets keep showing the right day for two weeks
+ * without the app being opened.
+ */
+export const WIDGET_DAYS_AHEAD = 14;
 
 export interface WidgetTask {
   id: string;
@@ -160,13 +169,17 @@ export const buildWidgetSnapshot = (input: {
 }): WidgetSnapshot => {
   const now = input.now ?? new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const tomorrow = addDays(today, 1);
+  const lastDay = addDays(today, WIDGET_DAYS_AHEAD - 1);
+  const inWindow = (date: Date) => {
+    const day = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    return day >= today && day <= lastDay;
+  };
   const progressDay = routineDayKey(now);
 
   const tasks: WidgetTask[] = input.tasks
     .filter((task) => task && typeof task.id === 'string')
     .map((task) => ({ task, date: taskDate(task, today) }))
-    .filter(({ date }) => isSameDay(date, today) || isSameDay(date, tomorrow))
+    .filter(({ date }) => inWindow(date))
     .map(({ task, date }) => {
       const startMinute = timeLabelToMinutes(task.time);
       const kind: WidgetTask['kind'] = task.type === 'timeblock' ? 'timeblock' : 'todo';
@@ -191,7 +204,7 @@ export const buildWidgetSnapshot = (input: {
       return a.order - b.order;
     })
     .map(({ order: _order, ...task }) => task)
-    .slice(0, 60);
+    .slice(0, 300);
 
   const routines: WidgetRoutine[] = input.routines
     .filter((routine) => routine && typeof routine.id === 'string' && Array.isArray(routine.steps))
@@ -211,7 +224,7 @@ export const buildWidgetSnapshot = (input: {
   const meals: WidgetMeal[] = (input.meals ?? [])
     .filter((meal) => meal && typeof meal.id === 'string' && meal.date)
     .map((meal) => ({ meal, date: new Date(meal.date) }))
-    .filter(({ date }) => !Number.isNaN(date.getTime()) && (isSameDay(date, today) || isSameDay(date, tomorrow)))
+    .filter(({ date }) => !Number.isNaN(date.getTime()) && inWindow(date))
     .map(({ meal, date }) => ({ id: meal.id, name: (meal.name || 'Meal').slice(0, 80), type: meal.type, day: format(date, 'yyyy-MM-dd') }))
     .sort((a, b) => (a.day !== b.day ? (a.day < b.day ? -1 : 1) : MEAL_ORDER[a.type] - MEAL_ORDER[b.type]));
 

@@ -16,9 +16,11 @@ app can have Home Screen and Lock Screen widgets, which Apple only allows inside
 
 PB&J's data is encrypted on the phone. A widget runs outside the app and cannot unlock it, so:
 
-1. While the app is unlocked, it writes a small plain copy of what the widgets draw (today's and
-   tomorrow's tasks, routines with today's ticks, the built-in journal prompts) into the App Group
-   `group.com.planbelievejournal.app`. Journal entries are never included.
+1. While the app is unlocked, it writes a small plain copy of what the widgets draw (the next two
+   weeks of tasks and meals, routines, mood and challenge state, the built-in journal prompts, and
+   budget and cycle only if switched on) into the App Group `group.com.planbelievejournal.app`.
+   Journal entries are never included. PB&J's data only changes when the app runs, so the widgets
+   stay correct for two weeks without the app being opened.
 2. Signing out or locking clears that copy, and the widgets show "Sign in".
 3. Ticking or unticking on a widget shows straight away on the widget and is queued. The next time
    the app is open and unlocked, it saves the queued ticks into the encrypted vault.
