@@ -88,9 +88,11 @@ const PALETTES: Record<string, WidgetPalette> = {
     card: '#262119',
     ink: '#e7ded0',
     muted: '#a2968a',
-    accent: '#9aab84',
+    // Dark ticks and buttons use the app's orange buttons (--primary), as
+    // TBear chose, and the sage green (--accent) for highlights instead.
+    accent: '#c17a45',
     accentInk: '#14120f',
-    highlight: '#c17a45',
+    highlight: '#9aab84',
     soft: '#3a342b',
   },
 };

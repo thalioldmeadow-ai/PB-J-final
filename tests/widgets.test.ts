@@ -260,12 +260,15 @@ console.log("widget colours follow the app theme");
       background: v.card, card: v.muted, ink: v.foreground, muted: v["muted-foreground"],
       accent: v.accent, accentInk: v["accent-foreground"], highlight: v.primary, soft: v.border,
     };
+    // Dark uses the app's orange button colour for ticks and buttons.
+    if (name === "dark") Object.assign(want, { accent: v.primary, accentInk: v["primary-foreground"], highlight: v.accent });
     const got = { background: p.background, card: p.card, ink: p.ink, muted: p.muted, accent: p.accent, accentInk: p.accentInk, highlight: p.highlight, soft: p.soft };
     check(`${name} matches the app's stylesheet`, JSON.stringify(got) === JSON.stringify(want), { got, want });
   }
   check("vibrant is the orange theme", widgetPalette("vibrant").name === "orange");
   check("themes without colours look beige, as in the app", widgetPalette("earthy").name === "beige" && widgetPalette(undefined).name === "beige");
   check("dark theme has light text on a dark surface", widgetPalette("dark").ink === "#e7ded0" && widgetPalette("dark").background === "#1c1915");
+  check("dark ticks are the app's orange", widgetPalette("dark").accent === "#c17a45");
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);
