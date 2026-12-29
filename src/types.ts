@@ -21,6 +21,10 @@ export interface UserSettings {
   aiMemoryEnabled?: boolean;
   /** Off by default: only an explicit "remember ..." creates a note. */
   aiMemoryAutoSave?: boolean;
+  /** Off by default: lets the iOS Budget widget show this month's spending. */
+  widgetBudget?: boolean;
+  /** Off by default: lets the iOS Cycle widget show the cycle day. */
+  widgetCycle?: boolean;
 }
 
 export interface AiMemoryFact {
@@ -247,6 +251,8 @@ export interface Challenge {
   days: ChallengeDay[];
   startDate?: string;
   completedDays?: number[];
+  /** Local day (yyyy-MM-dd) each day number was marked done, keyed by day number. */
+  dayDoneDates?: Record<string, string>;
   active?: boolean;
 }
 
@@ -426,4 +432,6 @@ export interface MoodEntry {
   note?: string;
   createdAt: string;
   energy?: number; // 1-10 energy rating
+  /** Set on quick check-ins logged from the Home Screen widget. */
+  source?: 'widget';
 }

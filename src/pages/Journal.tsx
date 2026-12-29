@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Heart, Lightbulb, MessageSquare, Plus, Trash2, ChevronRight, ChevronLeft, 
@@ -163,6 +164,36 @@ const Journal: React.FC = () => {
 
     runMigration();
   }, [entries]);
+
+  // The Home Screen journal widget opens this screen with ?prompt=<id>: show
+  // that prompt and put the cursor in its answer box.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const gratitudeInputRef = useRef<HTMLTextAreaElement>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement>(null);
+  const dreamInputRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const wanted = searchParams.get('prompt');
+    if (!wanted) return;
+    const idx = PROMPTS.findIndex(p => p.id === wanted);
+    setSearchParams({}, { replace: true });
+    if (idx < 0) return;
+    const category = PROMPTS[idx].category;
+    let target = promptInputRef;
+    if (category === 'Gratitude') {
+      setGratitudePromptIdx(idx);
+      target = gratitudeInputRef;
+    } else if (category === 'Dreams') {
+      setDreamPromptIdx(idx);
+      target = dreamInputRef;
+    } else {
+      setStdPromptIdx(idx);
+    }
+    // Wait a frame so the prompt default below has run and the box exists.
+    window.setTimeout(() => {
+      target.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.current?.focus({ preventScroll: true });
+    }, 50);
+  }, [searchParams]);
 
   // Filter prompt cycling ranges
   useEffect(() => {
@@ -604,7 +635,8 @@ const Journal: React.FC = () => {
             <div className="space-y-4">
               <div className="relative pt-1">
                 <textarea
-                  value={gratitudeInput}
+                  ref={gratitudeInputRef}
+                value={gratitudeInput}
                   onChange={(e) => setGratitudeInput(e.target.value)}
                   placeholder="Today, I am incredibly thankful for..."
                   className="w-full min-h-[100px] p-4 pb-12 rounded-2xl bg-background border border-border text-xs focus:ring-1 focus:ring-primary focus:outline-none placeholder:text-muted-foreground/45 resize-none shadow-inner"
@@ -696,6 +728,7 @@ const Journal: React.FC = () => {
 
             <div className="relative pt-1">
               <textarea
+                ref={promptInputRef}
                 value={promptInput}
                 onChange={(e) => setPromptInput(e.target.value)}
                 placeholder="Dwell, reflect, type your answer..."
@@ -776,6 +809,7 @@ const Journal: React.FC = () => {
 
             <div className="relative pt-1">
               <textarea
+                ref={dreamInputRef}
                 value={dreamInput}
                 onChange={(e) => setDreamInput(e.target.value)}
                 placeholder="Log details, recurring characters, animals, settings, or mood of your dream..."
